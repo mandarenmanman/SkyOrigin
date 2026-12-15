@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { chromium } from 'playwright-core'
+
+// Run "node tests/ui.mjs" after building. Each layout starts in its own offline profile.
+const url = pathToFileURL(resolve('dist/index.html')).href
+const errors = []
+const action = (id) => `[data-do${id.endsWith(':') ? '^' : ''}="${id}"]`
+
+// A single-file build can silently lose a large CSS URL. Inspect the computed
+// styles in Chrome and keep the multi-megabyte data URIs inside the page.
+async function checkAtlases() {
+  const problems = []
+  const decoded = new Set()
+  for (const selector of ['.art', '.vignette', '.portrait', '.identity::before', '.btn::before']) {
+    const [base, pseudo] = selector.split('::')
+    const node = document.querySelector(base)
+    if (!node) {
+      problems.push(selector + ' missing')
+      continue
+    }
+    const style = getComputedStyle(node, pseudo ? '::' + pseudo : null)
+    const image = style.backgroundImage
+    if (pseudo && ['none', 'normal'].includes(style.content)) problems.push(selector + ' not rendered')
+    if (!image.startsWith('url("data:image/') || !image.endsWith('")')) {
+      problems.push(selector + ' has no embedded image')
+      continue
+    }
+    if (decoded.has(image)) continue
+    const img = new Image()
+    img.src = image.slice(5, -2)
+    try {
+      await img.decode()
+      if (img.naturalWidth < 2 || img.naturalHeight < 2) problems.push(selector + ' invalid atlas size')
+      decoded.add(image)
+    } catch {
+      problems.push(selector + ' failed to decode')
+    }
+  }
+  return problems
+}
+
+// Runs in the page. Vertical scrolling within long panels is intentional.
+function checkLayout(root) {
+  const problems = []
+  const pane = root.querySelector('.pane')
+  const bounds = root.getBoundingClientRect()
+  if (bounds.left < -1 || bounds.top < -1 || bounds.right > innerWidth + 1 || bounds.bottom > innerHeight + 1)
+    problems.push('outside viewport')
+  if (pane) {
+    if (pane.clientWidth < 180 || pane.clientHeight < 90) problems.push('collapsed panel')
+    if (pane.scrollWidth > pane.clientWidth + 2) problems.push('horizontal panel overflow')
+    if (
+      pane.scrollHeight > pane.clientHeight + 2 &&
+      !['auto', 'scroll'].includes(getComputedStyle(pane).overflowY)
+    )
+      problems.push('unreachable panel content')
+  }
+  const scrollTop = pane?.scrollTop
+  for (const el of root.querySelectorAll('[data-do],a[download],input,textarea')) {
+    if (!el.getClientRects().length || el.matches(':disabled')) continue
+    const name = el.dataset.do || el.id || el.tagName
+    if (pane?.contains(el)) el.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+    const r = el.getBoundingClientRect()
+    if (r.left < -1 || r.right > innerWidth + 1) problems.push(name + ' clipped horizontally')
+    if (!el.matches('input,textarea')) {
+      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+      if (!el.contains(hit)) problems.push(name + ' covered or unreachable')
+    }
+  }
+  if (pane) pane.scrollTop = scrollTop
+  return problems
+}
+
+async function inspect(browser, mode, width, height) {
+  const page = await browser.newPage({ viewport: { width, height }, offline: true })
+  page.setDefaultTimeout(6000)
+  const dialog = page.locator('#dialog')
+  let current = 'island'
+  let count = 0
+  const fail = (message) => errors.push(`${mode}/${current}: ${message}`)
+  page.on('pageerror', (e) => fail(e.message))
+  page.on('request', (r) => {
+    if (/^https?:/.test(r.url())) fail('unexpected network request')
+  })
+  const click = (id) =>
+    page
+      .locator(action(id) + ':visible')
+      .last()
+      .click()
+  const close = async () => {
+    await click('close')
+    await dialog.waitFor({ state: 'hidden' })
+  }
+  async function shot(name, expected, selector = '#dialog') {
+    current = name
+    const root = page.locator(selector)
+    if (selector === '#dialog') await root.locator('.pane').waitFor()
+    await root
+      .locator(expected.startsWith('#') ? expected : action(expected))
+      .first()
+      .waitFor()
+    await page.mouse.move(2, 2)
+    await root.evaluate(async (el) => {
+      await document.fonts.ready
+      await Promise.all([...el.querySelectorAll('img')].map((img) => img.decode()))
+    })
+    await page.screenshot({
+      path: `.cache/ui-${mode}-${name}.jpg`,
+      animations: 'disabled',
+      quality: 90,
+    })
+    for (const issue of await root.evaluate(checkLayout)) fail(issue)
+    count++
+  }
+  async function open(id, expected, name = id, selector) {
+    current = name
+    await click(id)
+    await shot(name, expected, selector)
+  }
+  async function cancelDeletion(kind) {
+    const edit = dialog.locator(action('delete' + kind + ':'))
+    const original = await edit.getAttribute('data-do')
+    const title = '还没保存的修改'
+    await dialog.locator('#title').fill(title)
+    await open(original, original.replace('delete', 'drop'), 'confirm-' + kind.toLowerCase())
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
+    await dialog.locator(action(original)).waitFor()
+    assert.equal(await dialog.locator('#title').inputValue(), title)
+  }
+  try {
+    await page.goto(url)
+    await page.locator('#loading').waitFor({ state: 'detached' })
+    await shot('island', 'profile', '#hud')
+    await open('bag', 'field')
+    await open('field', 'job:field')
+    // The field dialog and the underlying HUD together exercise all five styles.
+    for (const issue of await page.evaluate(checkAtlases)) fail(issue)
+    await close()
+    for (const [id, expected] of [
+      ['mill', 'job:repair'],
+      ['oven', 'job:oven'],
+      ['dock', 'album'],
+    ]) {
+      await click('bag')
+      await open(id, expected)
+      await close()
+    }
+    await open('people', 'resident:farmer')
+    await open('resident:farmer', 'toggle:farmer', 'resident')
+    await close()
+    await open('journal', 'story')
+    await open('objectives', 'write')
+    await close()
+    await open('library', 'write')
+    await open('guest', 'library')
+    await click('library')
+    await open('recipe', 'story')
+    await close()
+    await click('library')
+    await open('write', '#title')
+    await page.fill('#title', '春天的第一页')
+    await page.fill('#body', '今天在桥上，听见了水车转动的声音。')
+    await click('saveNote:')
+    await open('note:', 'deleteNote:', 'edit')
+    await cancelDeletion('Note')
+    await close()
+    await open('settings', 'help')
+    await open('help', 'settings')
+    await close()
+    await open('profile', '#islandName')
+    await open('album', 'gallery', 'album-empty')
+    await close()
+    await open('build', 'place:peach')
+    await open('place:peach', 'cancel', 'placement', '#temp')
+    await click('cancel')
+    await click('journal')
+    await open('story', 'next:0')
+    await open('next:0', 'next:1', 'story-kitchen')
+    await open('next:1', '#signature', 'story-jade')
+    await page.fill('#signature', '云游客')
+    await open('next:2', 'next:3', 'story-letter')
+    await open('next:3', '#blessing', 'story-reply')
+    await page.fill('#blessing', '愿你们岁岁相伴。')
+    await open('next:4', 'recipe', 'story-end')
+    await close()
+    await open('camera', 'shoot', 'camera', '#temp')
+    await open('shoot', '#cover', 'photo')
+    await cancelDeletion('Photo')
+    await page.locator('#cover').check()
+    await open('savePhoto:', 'photo:', 'album')
+    await open('gallery', 'look:')
+    await open('look:', 'gallery', 'postcard')
+    await close()
+    console.log(`${mode} ${width}×${height}: ${count} screenshots in .cache/ui-${mode}-*.jpg`)
+  } catch (e) {
+    fail(e.message)
+    await page.screenshot({ path: `.cache/ui-${mode}-error.jpg` }).catch(() => {})
+  } finally {
+    await page.close()
+  }
+}
+
+await mkdir('.cache', { recursive: true })
+const browser = await chromium.launch({ channel: process.env.SKY_BROWSER || 'chrome', headless: true })
+try {
+  await inspect(browser, 'desktop', 1280, 720)
+  await inspect(browser, 'portrait', 390, 844)
+  assert.deepEqual(errors, [])
+} finally {
+  await browser.close()
+}

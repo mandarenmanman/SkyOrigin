@@ -1,0 +1,901 @@
+/* Painted surfaces shared by the island HUD and the book of dialogs. */
+:root {
+  --ink: #4c2d1e;
+  --umber: #714f32;
+  --wine: #9f3c26;
+  --moss: #3b562d;
+  --cream: #fff4cd;
+  --shadow: drop-shadow(0 3px 2px #4c281861);
+  --brush: 'STKaiti', 'KaiTi', 'Kaiti SC', 'FangSong', 'Songti SC', 'Noto Serif CJK SC', serif;
+  --print: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  --timber: 50% 0% / 100% 541% no-repeat;
+  --parchment: 50% 22.6% / 100% 542% no-repeat;
+  --shelf: 50% 44.7% / 100% 590% no-repeat;
+  --green: 50% 63.6% / 100% 679% no-repeat;
+  --red: 50% 81.4% / 100% 679% no-repeat;
+  --ribbon: 50% 99.1% / 100% 658% no-repeat;
+  color: var(--ink);
+  font: 16px/1.55 var(--print);
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#game {
+  margin: 0;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  overscroll-behavior: none;
+}
+body {
+  background: #92cfec;
+}
+button,
+a,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button,
+a {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  outline-offset: 2px;
+  padding: 0;
+  background: none;
+  border: none;
+  text-decoration: none;
+  position: relative;
+  isolation: isolate;
+  touch-action: manipulation;
+  transition:
+    filter 140ms,
+    translate 140ms,
+    background 140ms;
+}
+button:disabled {
+  cursor: default;
+  filter: grayscale(0.72);
+  opacity: 0.64;
+}
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid #fcbd3d;
+  box-shadow: 0 0 0 3px #5c351e;
+  border-radius: 6px;
+}
+button:active:enabled,
+a:active {
+  translate: 0 2px;
+}
+.art,
+.glyph,
+.portrait {
+  display: inline-block;
+  vertical-align: middle;
+  pointer-events: none;
+  flex: none;
+}
+.art {
+  background-image: url('./assets/hud-icons.png');
+  background-repeat: no-repeat;
+  width: 2em;
+  aspect-ratio: 1;
+}
+.glyph {
+  width: 1.6em;
+  height: 1.6em;
+}
+#world,
+#pins,
+#hud,
+#temp {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#world {
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+#pins,
+#hud,
+#temp {
+  pointer-events: none;
+}
+#game button,
+#game a {
+  pointer-events: auto;
+}
+#hud {
+  --x: max(1.5vw, env(safe-area-inset-left));
+  --y: max(2.1vh, env(safe-area-inset-top));
+  --bottom: max(1.6vh, env(safe-area-inset-bottom));
+}
+#hud > *,
+.cameraBar,
+.placement {
+  position: absolute;
+}
+.identity::before,
+.mission::before,
+.inventory::before,
+.dock::before,
+.time::before,
+.pin::before,
+.cameraBar::before,
+.placement::before,
+#toast::before,
+.btn::before,
+.alt::before,
+.danger::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  filter: var(--shadow);
+  pointer-events: none;
+}
+.corner {
+  top: var(--y);
+  left: var(--x);
+  font-size: clamp(13px, 1.12vw, 20px);
+}
+.identity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr 1fr;
+  width: 15.8em;
+  height: 5.2em;
+  padding: 0.8em 1.3em 0.33em 5.55em;
+  text-align: left;
+}
+.identity::before {
+  background: var(--timber);
+  left: 0.7em;
+  rotate: -1.2deg;
+}
+.identity > .art {
+  position: absolute;
+  left: -0.2em;
+  top: -0.4em;
+  width: 5.85em;
+  filter: var(--shadow);
+}
+#name {
+  font: bold 1.8em/1.13 var(--brush);
+  text-shadow: 0 1px 0 #ffdf98;
+  letter-spacing: 0.06em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#date {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+  font-size: 0.9em;
+  font-weight: bold;
+  white-space: nowrap;
+  color: #623017;
+}
+#date .glyph {
+  width: 1.45em;
+  height: 1.45em;
+}
+.mission {
+  margin: 0.22em 0 0 0.9em;
+  width: 13.4em;
+  min-height: 3em;
+  padding: 0.5em 1em 0.5em 1.3em;
+  gap: 0.16em;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-shadow: 0 1px #ffedc0;
+}
+.mission::before {
+  background: var(--ribbon);
+  rotate: 0.7deg;
+}
+.mission .flag {
+  position: absolute;
+  left: 0.1em;
+  rotate: -9deg;
+}
+.mission .flag .glyph {
+  width: 2.35em;
+  height: 2.35em;
+  filter: drop-shadow(0 1px 1px #ac601b73);
+}
+.mission > .glyph {
+  width: 1.1em;
+  height: 1.1em;
+}
+#task {
+  font-size: 0.96em;
+}
+.inventory {
+  top: var(--y);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  padding: 0.45em 1.95em;
+  isolation: isolate;
+  height: 4.25em;
+  font-size: clamp(13px, 1.12vw, 20px);
+}
+.inventory::before {
+  background: var(--parchment);
+}
+.inventory button {
+  min-width: 5.85em;
+  padding: 0 0.5em;
+  gap: 0.4em;
+  font-weight: bold;
+}
+.inventory button + button::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  height: 56%;
+  width: 1px;
+  background: #9d693a62;
+  rotate: 4deg;
+}
+.inventory .art {
+  width: 2.7em;
+  filter: drop-shadow(0 1px #9d552a66);
+}
+.inventory b,
+#clock,
+.speed {
+  font:
+    bold 1.42em/1 Georgia,
+    serif;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.inventory b.large {
+  font-size: 1em;
+}
+.tools {
+  right: var(--x);
+  top: var(--y);
+  display: flex;
+  gap: 0.75em;
+  font-size: clamp(13px, 1.12vw, 20px);
+}
+.tool {
+  width: 3.8em;
+  height: 3.9em;
+}
+.tool .art,
+.tile .art,
+.compass .art,
+.inventory .art {
+  transition: transform 0.18s ease;
+}
+.tool .art,
+.tile .art,
+.compass .art {
+  width: 100%;
+  filter: var(--shadow) drop-shadow(0 0 1px #fff4c6);
+}
+.tool[data-do='camera'] .art {
+  height: 85%;
+  rotate: 5deg;
+}
+.tool[data-do='settings'] .art {
+  width: 93%;
+}
+.tool.muted::after {
+  content: '';
+  position: absolute;
+  top: 48%;
+  width: 101%;
+  height: 0.29em;
+  rotate: 45deg;
+  box-sizing: content-box;
+  border: 1.5px solid #fff1cd;
+  background: #b52e1c;
+  box-shadow: 0 1px 2px #411b0c;
+  border-radius: 8px;
+}
+.dock,
+.cameraBar,
+.placement {
+  isolation: isolate;
+  display: flex;
+  justify-content: center;
+  align-items: end;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.dock {
+  bottom: var(--bottom);
+  padding: 0 3.4em 0.7em;
+  gap: 0.26em;
+  font-size: clamp(13px, min(1.18vw, 2vh), 22px);
+}
+.dock::before {
+  background: var(--shelf);
+  height: 3.65em;
+  top: auto;
+}
+.tile {
+  flex-direction: column;
+  gap: 0.02em;
+  width: 5.32em;
+  color: #fff3cc;
+  font: bold 1em var(--brush);
+  text-shadow:
+    0 2px 1px #401607,
+    1px 0 #461c09;
+}
+.tile .art {
+  width: 4.35em;
+  height: 4.05em;
+  margin-bottom: 0.1em;
+  transform-origin: 50% 90%;
+}
+.tile:nth-child(2) .art {
+  rotate: -3deg;
+}
+.tile:nth-child(4) .art {
+  rotate: 5deg;
+}
+.tile > span:last-child {
+  font-size: 1.18em;
+  letter-spacing: 0.1em;
+}
+.time,
+.zoom {
+  bottom: calc(var(--bottom) + 0.25em);
+  display: flex;
+  align-items: center;
+  font-size: clamp(14px, 1.1vw, 20px);
+}
+.time {
+  left: var(--x);
+  gap: 0.55em;
+  padding: 0.41em 1.15em 0.34em 0.72em;
+  isolation: isolate;
+  color: var(--cream);
+  text-shadow: 0 2px #431a0a;
+}
+.time::before {
+  background: var(--shelf);
+}
+#clock {
+  font-size: 1.39em;
+  padding-top: 0.3em;
+  min-width: 2.72em;
+  text-align: center;
+}
+.speed {
+  color: var(--cream);
+  font-size: 1.12em;
+  width: 2em;
+  height: 1.76em;
+  top: 0.15em;
+  text-shadow: 0 2px #431907;
+  background: #61270891;
+  border-radius: 43% 45% 51% 38%;
+  border: 1px solid #dfaa55b8;
+}
+.stud,
+.spot {
+  position: relative;
+  width: 2.5em;
+  height: 2.5em;
+  border-radius: 51% 46% 50% 47%;
+  background: radial-gradient(ellipse at 47% 22%, #76925b, #476137 62%, #35482e);
+  border: 2px solid #673a20;
+  box-shadow:
+    inset 0 0 0 2px #efbc70,
+    inset 1px 4px 0 #fae19c8f,
+    0 2px 0 #78442a,
+    0 4px 4px #3a1c1661;
+}
+.stud .glyph,
+.spot .glyph {
+  width: 72%;
+  height: 72%;
+}
+.zoom {
+  right: var(--x);
+  gap: 0.5em;
+}
+.compass {
+  width: 4.1em;
+}
+.zoom .stud {
+  background: radial-gradient(ellipse at 50% 32%, #ba743a, #733619);
+}
+/* Markers are anchored in world coordinates by Scene.camera. Only their inner
+   artwork moves, so animation never displaces the clickable point. */
+.pin,
+.target,
+.spot {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  white-space: nowrap;
+  font-size: clamp(14px, 1.15vw, 20px);
+}
+.pin {
+  padding: 0.35em 1em 0.4em;
+  min-width: 4.8em;
+  color: #fff2cd;
+  text-shadow: 0 2px 1px #19260c;
+  font-family: var(--brush);
+  font-weight: bold;
+  letter-spacing: 0.08em;
+}
+.pin::before {
+  background: var(--green);
+  filter: drop-shadow(0 1px 0 #fedca0) drop-shadow(0 2px 2px #361f13a6);
+}
+.pin::after,
+.objective::after {
+  content: '';
+  position: absolute;
+  top: 94%;
+  left: 50%;
+  translate: -50% 0;
+  border-top: 0.48em solid #ffe3a2;
+  border-inline: 0.42em solid transparent;
+  filter: drop-shadow(0 1px 1px #502318);
+}
+.target {
+  width: 3.8em;
+  height: 4.25em;
+  z-index: 1;
+}
+.objective {
+  width: 100%;
+  height: 90%;
+  display: grid;
+  place-items: center;
+  position: relative;
+  background: radial-gradient(ellipse at 50% 30%, #fffce4, #ffe7a7 66%, #eeae4e);
+  border: 2px solid #8e4219;
+  outline: 2px solid #ffecaa;
+  border-radius: 48% 52% 52% 46% / 53% 45% 56% 46%;
+  box-shadow: 0 5px 7px #49240881;
+  animation: bob 2.6s ease-in-out infinite;
+}
+.objective::after {
+  top: 100%;
+  border-top-width: 0.76em;
+  border-inline-width: 0.6em;
+}
+.objective .art {
+  width: 85%;
+}
+.objective i {
+  position: absolute;
+  top: -0.4em;
+  right: -0.35em;
+  background: #be4025;
+  border: 2px solid #ffe7a6;
+  color: white;
+  font:
+    bold 1.18em Georgia,
+    serif;
+  border-radius: 45% 50%;
+  width: 1.3em;
+  height: 1.3em;
+  box-shadow: 1px 2px 2px #58210470;
+  rotate: 9deg;
+}
+.spot {
+  transform: translate(-50%, -50%);
+  outline: 2px dashed white;
+  outline-offset: 4px;
+}
+@keyframes bob {
+  50% {
+    translate: 0 -6px;
+  }
+}
+@media (hover: hover) {
+  .tool::before,
+  .inventory button::after,
+  .time button::before,
+  .zoom button::before,
+  .cameraBar button::before {
+    content: attr(aria-label);
+    position: absolute;
+    z-index: 4;
+    pointer-events: none;
+    white-space: nowrap;
+    background: #54351af5;
+    color: #fff1cb;
+    border: 1px solid #e6bf75;
+    border-radius: 6px;
+    box-shadow: 0 2px 4px #44220b57;
+    padding: 4px 10px;
+    font: bold 14px/1.45 var(--print);
+    text-shadow: none;
+    opacity: 0;
+    transition: opacity 0.1s;
+  }
+  .tool::before,
+  .inventory button::after {
+    top: calc(100% + 8px);
+  }
+  .time button::before,
+  .zoom button::before,
+  .cameraBar button::before {
+    bottom: calc(100% + 10px);
+  }
+  .time [data-do='pause']::before {
+    left: 0;
+  }
+  .tools [data-do='settings']::before,
+  .zoom [data-do='minus']::before {
+    right: 0;
+  }
+  :is(.tool, .time button, .zoom button, .cameraBar button):is(:hover, :focus-visible)::before,
+  .inventory button:is(:hover, :focus-visible)::after {
+    opacity: 1;
+    transition-delay: 0.25s;
+  }
+  button:enabled:hover,
+  a:hover {
+    filter: brightness(1.09) saturate(1.08);
+  }
+  .tool:hover .art,
+  .inventory button:hover .art,
+  .tile:hover .art {
+    transform: translateY(-0.22em) rotate(-4deg) scale(1.075);
+  }
+  .compass:hover .art,
+  .tool[data-do='settings']:hover .art {
+    transform: rotate(30deg);
+  }
+  .tile:hover {
+    color: #ffe394;
+  }
+  .stud:hover,
+  .pin:hover,
+  .mission:hover,
+  .btn:hover,
+  .alt:hover,
+  .danger:hover {
+    translate: 0 -2px;
+  }
+}
+
+/* Secondary modes and feedback */
+#toast,
+.cameraBar,
+.placement {
+  bottom: max(18px, env(safe-area-inset-bottom));
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  isolation: isolate;
+  align-items: center;
+}
+#toast {
+  padding: 16px 38px;
+  bottom: 17%;
+  opacity: 0;
+  transition:
+    opacity 0.2s,
+    translate 0.2s;
+  display: flex;
+  width: max-content;
+  max-width: 96%;
+  translate: 0 8px;
+  pointer-events: none;
+  font-weight: bold;
+  text-align: center;
+  gap: 0.45em;
+}
+#toast.show {
+  opacity: 1;
+  translate: 0 0;
+}
+#toast::before,
+.placement::before,
+.cameraBar::before {
+  background: var(--parchment);
+}
+.placement {
+  gap: 0.8em;
+  width: max-content;
+  max-width: 100%;
+  font-weight: bold;
+  padding: 0.8em 2em;
+}
+.placement .art,
+.album-key .glyph {
+  width: 2.6em;
+  height: 2.6em;
+}
+.viewfinder::before {
+  content: '';
+  position: absolute;
+  inset: 4%;
+  box-shadow:
+    0 0 0 2px #fffff391,
+    0 0 0 12vmax #201a1336;
+  background:
+    linear-gradient(
+      90deg,
+      transparent 33%,
+      #fffc 33%,
+      transparent calc(33% + 1px),
+      transparent 66%,
+      #fffc 66%,
+      transparent calc(66% + 1px)
+    ),
+    linear-gradient(
+      0deg,
+      transparent 33%,
+      #fffc 33%,
+      transparent calc(33% + 1px),
+      transparent 66%,
+      #fffc 66%,
+      transparent calc(66% + 1px)
+    );
+}
+.cameraBar {
+  font-size: clamp(13px, 4vw, 18px);
+  gap: 0.75em;
+  padding: 0.5em 2em;
+}
+.shutter {
+  border-radius: 50%;
+  width: 4.4em;
+  height: 4.4em;
+  background: #fff4d2;
+  border: 3px solid #804627;
+  box-shadow:
+    inset 0 0 0 3px #d99745,
+    0 3px #63412b;
+}
+.shutter .art {
+  width: 78%;
+  height: 70%;
+}
+#loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-flow: column;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.5s;
+  pointer-events: none;
+  background: linear-gradient(#599dc6, #c1e5e5 55%, #fff4cf);
+  gap: 12px;
+}
+#loading strong {
+  font: bold clamp(38px, 6vw, 80px) var(--brush);
+  letter-spacing: 0.12em;
+  text-shadow: 0 2px #fff3c5;
+}
+#loading .art {
+  width: clamp(110px, 22vh, 220px);
+  filter: var(--shadow);
+  animation: bob 2s infinite;
+}
+#loading span:last-child {
+  font-size: 15px;
+  letter-spacing: 0.08em;
+}
+@media (max-width: 850px), (max-height: 610px) {
+  #hud {
+    --x: max(9px, env(safe-area-inset-left));
+    --y: max(10px, env(safe-area-inset-top));
+  }
+  .corner,
+  .tools,
+  .inventory,
+  .dock,
+  .zoom,
+  .time {
+    font-size: 12px;
+  }
+  .inventory button {
+    min-width: 5.05em;
+    padding: 0 0.35em;
+  }
+  .pin,
+  .target {
+    font-size: 13px;
+  }
+  .tools {
+    gap: 0.4em;
+  }
+  .dock {
+    padding-inline: 2em;
+  }
+  .tile {
+    width: 5.05em;
+  }
+  .stud {
+    width: 34px;
+    height: 34px;
+  }
+}
+@media (max-width: 760px) and (min-height: 511px) {
+  .inventory {
+    top: calc(var(--y) + 67px);
+    font-size: clamp(12px, 3.5vw, 15px);
+  }
+  .mission {
+    margin-top: calc(12px + clamp(54px, 16vw, 74px));
+    margin-left: 0;
+  }
+  .corner {
+    font-size: 12px;
+  }
+  .zoom,
+  .time {
+    bottom: calc(var(--bottom) + 94px);
+    font-size: 13px;
+  }
+  .time {
+    gap: 0.18em;
+  }
+  .zoom {
+    gap: 0.32em;
+  }
+  .compass {
+    width: 3.45em;
+  }
+  .dock {
+    font-size: clamp(10px, 3.2vw, 15px);
+    padding-inline: 1.7em;
+  }
+  .tools {
+    top: calc(var(--y) + 6px);
+    font-size: clamp(10px, 3.08vw, 14px);
+  }
+  #toast {
+    bottom: calc(var(--bottom) + 156px);
+    font-size: 14px;
+  }
+}
+@media (max-width: 480px) {
+  .pin {
+    font-size: 12px;
+    padding: 0.2em 0.7em;
+    min-width: 3.9em;
+  }
+  .target {
+    font-size: 11px;
+  }
+  .spot {
+    font-size: 12px;
+  }
+  .inventory {
+    padding-inline: 1.55em;
+  }
+  .inventory button {
+    min-width: 5.4em;
+  }
+  .time,
+  .zoom {
+    bottom: calc(var(--bottom) + 24vw);
+  }
+}
+@media (max-width: 365px) {
+  .target {
+    font-size: 10px;
+    margin-top: 4px;
+  }
+  .corner {
+    font-size: 11px;
+  }
+  .inventory {
+    font-size: 11.5px;
+  }
+  .tools {
+    gap: 0.22em;
+  }
+  .dock {
+    padding-inline: 1.25em;
+    gap: 0.15em;
+  }
+}
+@media (max-height: 510px) {
+  #hud {
+    --y: 4px;
+    --bottom: 4px;
+  }
+  .inventory,
+  .corner,
+  .dock,
+  .tools {
+    font-size: clamp(9px, 1.3vw, 11px);
+  }
+  .inventory {
+    left: 51%;
+  }
+  .inventory button {
+    min-width: 4.45em;
+  }
+  .time,
+  .zoom {
+    font-size: 10px;
+    gap: 3px;
+  }
+  .time .stud,
+  .zoom .stud {
+    width: 29px;
+    height: 29px;
+  }
+  .pin {
+    font-size: 11px;
+    padding: 0.23em 0.68em;
+  }
+  .target {
+    font-size: 10px;
+  }
+  .mission {
+    font-size: 11px;
+  }
+  .cameraBar {
+    font-size: 13px;
+    bottom: 4px;
+  }
+  #toast {
+    font-size: 13px;
+    bottom: 21%;
+  }
+}
+@media (max-height: 510px) and (max-width: 560px) {
+  .inventory {
+    top: 58px;
+    left: auto;
+    right: 6px;
+    transform: none;
+  }
+  .time,
+  .zoom {
+    bottom: 68px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+.still * {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* Keep the large, inlined PNG on a regular property. Custom properties have
+   a token size limit in Chromium. All six painted materials share this sheet. */
+.identity::before,
+.mission::before,
+.inventory::before,
+.dock::before,
+.time::before,
+.pin::before,
+.cameraBar::before,
+.placement::before,
+#toast::before,
+.btn::before,
+.alt::before,
+.danger::before,
+#dialog h2::before,
+.tab.selected::before {
+  background-image: url('./assets/hud-boards.png') !important;
+}
