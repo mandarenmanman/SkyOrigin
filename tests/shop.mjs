@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict'
+import { player, pair, finish } from './peers.mjs'
+const all = []
+async function stage(player, key, phase) {
+  await player.page.waitForFunction(
+    ([key, phase]) => {
+      const s = JSON.parse(localStorage.getItem('skyorigin.home.v1'))
+      const book = key === 'orders' ? s.stall?.orders : key === 'stamps' ? s.stamps : s.wallet
+      return Object.values(book ?? {}).some((x) => (x.entry ?? x).chain.steps.at(-1).op === phase)
+    },
+    [key, phase],
+  )
+}
+const order = async (p, id, op, who) => {
+  await p.click('shop:form:' + id + ':' + op)
+  if (who) await p.$('#shop-client').selectOption(who)
+  await p.click('shop:confirm:' + id + ':' + op)
+}
+const stock = async (p, count, keep) => {
+  await p.$('#store-count').fill(String(count))
+  await p.click('shop:deposit')
+  await p.page.getByText(new RegExp('架上有 ' + count + ' 个')).waitFor()
+  await p.$('#store-keep').fill(String(keep))
+  await p.click('shop:keep')
+  await p.page.getByText(new RegExp('居民留粮 ' + keep)).waitFor()
+}
+const member = async (p) => {
+  await p.click('net:members')
+  const key = await p.$('.fingerprint').innerText()
+  await p.click('net:chart')
+  return key
+}
+try {
+  const host = await player('香麦岛')
+  const first = await player('木匠岛', true)
+  const buyer = await player('归舟岛', true)
+  all.push(host, first, buyer)
+  await Promise.all(all.map((p) => p.net()))
+  const [owner, wood, boat] = await Promise.all(all.map(member))
+  await host.publish()
+  await pair(host, first)
+  await pair(host, buyer)
+  await pair(first, buyer)
+  await host.click('shop:home')
+  await host.click('shop:about')
+  await host.click('shop:create')
+  await stock(host, 3, 1)
+  assert.equal((await host.saved()).stock.bread, 0)
+  await host.click('shop:home')
+  await host.click('shop:open')
+  await host.click('shop:issue')
+  await host.$('#shop-client').selectOption(wood)
+  await host.$('#shop-amount').fill('3')
+  await host.click('shop:grant')
+  await host.$('.error').waitFor()
+  assert.equal(Object.keys((await host.saved()).stall.orders).length, 0)
+  await host.$('#shop-amount').fill('2')
+  await host.click('shop:grant')
+  await stage(host, 'orders', 'accept')
+  const stall = (await host.saved()).stall
+  assert.equal(stall.license.owner, owner)
+  assert.notEqual(stall.license.baker, owner)
+  assert.equal(stall.stock, 3)
+  assert.equal((await first.saved()).stock.bread, 3)
+  const id = Object.keys(stall.orders)[0]
+  await host.capture('shop-pledged')
+  await host.click('shop:home')
+  await host.click('shop:leave')
+  await host.click('shop:watch')
+  await host.wait('shop:back')
+  await first.click('shop:home')
+  await first.click('shop:ticket:' + id)
+  await order(first, id, 'pass', boat)
+  await stage(buyer, 'stamps', 'pass')
+  await buyer.click('shop:home')
+  await buyer.click('shop:ticket:' + id)
+  await order(buyer, id, 'accept')
+  await buyer.wait('shop:form:' + id + ':ask')
+  await first.page.getByText(/已转出/).waitFor()
+  await first.close()
+  await first.net()
+  await first.click('jade:list')
+  await first.click('jade:issue:' + host.id)
+  await first.$('#jadeText').fill('给岛主的私人留言，等你回岛再打开。')
+  await first.$('#loaves').fill('0')
+  await first.click('jade:send:' + host.id)
+  await stage(first, 'wallet', 'issue')
+  await order(buyer, id, 'ask')
+  await stage(buyer, 'stamps', 'deliver')
+  await host.page.getByText(/待签收 2/).waitFor()
+  assert.equal((await host.saved()).wallet, undefined)
+  assert.equal((await host.saved()).stall.stock, 1)
+  assert.equal((await host.saved()).stock.bread, 0)
+  assert.equal((await buyer.saved()).stock.bread, 5)
+  assert.equal(await host.page.getByText(/私人留言/).count(), 0)
+  await buyer.capture('shop-delivery')
+  await host.capture('shop-watch')
+  await host.click('shop:back')
+  await stage(first, 'wallet', 'accept')
+  await host.click('net:chart')
+  await host.click('net:peer:' + buyer.id)
+  await host.click('net:disconnect:' + buyer.id)
+  await buyer.page.reload()
+  await buyer.settle()
+  await buyer.net()
+  await host.page.getByText(/1 座直连/).waitFor()
+  await pair(host, buyer)
+  await host.click('shop:home')
+  await host.page.getByText(/待签收 2/).waitFor()
+  await buyer.click('shop:home')
+  await buyer.click('shop:ticket:' + id)
+  assert.equal((await buyer.saved()).stock.bread, 5)
+  await order(buyer, id, 'receipt')
+  await stage(host, 'orders', 'done')
+  await stage(buyer, 'stamps', 'done')
+  assert.equal((await host.saved()).stall.stock, 1)
+  assert.equal((await buyer.saved()).stock.bread, 5)
+  assert.deepEqual((await buyer.saved()).stamps[id].entry, (await host.saved()).stall.orders[id])
+  await host.click('shop:pause')
+  await host.wait('shop:open')
+  await host.page.reload()
+  await host.settle()
+  await host.click('bag')
+  await host.page.getByText('面包铺另存 1 个', { exact: true }).waitFor()
+  await host.click('shop:home')
+  await host.page.getByText(/已核销 2/).waitFor()
+  await host.close()
+  await host.click('bag')
+  await host.click('oven')
+  await host.click('shop:home')
+  await host.page.getByText(/已核销 2/).waitFor()
+  await host.click('shop:stock')
+  assert.ok(await host.action('shop:withdraw').isDisabled())
+  await host.$('#store-keep').fill('0')
+  await host.click('shop:keep')
+  await host.page.getByText(/居民留粮 0/).waitFor()
+  await host.click('shop:withdraw')
+  await host.page.getByText(/架上有 0 个/).waitFor()
+  assert.equal((await host.saved()).stock.bread, 1)
+  assert.equal((await host.saved()).stall.stock, 0)
+  assert.equal((await first.saved()).stock.bread, 3)
+  console.log(
+    '三位玩家直连 · 桂婶独立签发，超额拒绝、转赠、岛主暂离、居民自动交付、断线重传、本人签收、店铺重开与物资守恒通过。',
+  )
+} catch (e) {
+  for (const p of all)
+    console.error(
+      (
+        await p
+          .$('.pane')
+          .textContent({ timeout: 1000 })
+          .catch(() => '')
+      ).slice(0, 340),
+    )
+  throw e
+} finally {
+  await finish()
+}

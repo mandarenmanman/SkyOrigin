@@ -1,5 +1,7 @@
+import { practice, worldId } from './net/protocol.ts'
 export interface Photo {
   id: string
+  rank?: number
   url: string
   title: string
   note: string
@@ -13,7 +15,7 @@ type Row = Omit<Photo, 'cover'> & { cover: 0 | 1 }
 
 function album<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open('skyorigin.photos', 1)
+    const open = indexedDB.open(worldId === practice ? 'skyorigin.photos' : 'skyorigin.photos.' + worldId, 1)
     let blocked = false
     open.onupgradeneeded = () => {
       if (blocked) return open.transaction?.abort()
@@ -46,7 +48,30 @@ function album<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBR
 
 export async function loadPhotos(): Promise<Photo[]> {
   const rows: Row[] = await album('readonly', (store) => store.getAll())
-  return rows.sort((a, b) => b.at - a.at).map((row) => ({ ...row, cover: row.cover === 1 && row.published }))
+  return rows
+    .sort((a, b) => (b.rank ?? b.at) - (a.rank ?? a.at))
+    .map((row) => ({ ...row, cover: row.cover === 1 && row.published }))
+}
+
+export async function reorderPhoto(id: string, dir: 1 | -1) {
+  await album('readwrite', (store) => {
+    const request = store.getAll()
+    request.onsuccess = () => {
+      const rows: Row[] = request.result
+      rows.sort((a, b) => (b.rank ?? b.at) - (a.rank ?? a.at))
+      const list = rows.filter((row) => row.published)
+      const index = list.findIndex((row) => row.id === id)
+      const other = list[index + dir]
+      if (index < 0 || !other) return
+      const a = list[index]
+      const i = rows.indexOf(a),
+        j = rows.indexOf(other)
+      ;[rows[i], rows[j]] = [other, a]
+      const base = rows[0].at
+      rows.forEach((row, k) => store.put({ ...row, rank: base - k }))
+    }
+    return request
+  })
 }
 
 export async function savePhoto(photo: Photo): Promise<void> {

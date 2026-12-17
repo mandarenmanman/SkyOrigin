@@ -1,15 +1,28 @@
 {
   "name": "skyorigin",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
+    "package": "npm run build && node scripts/package.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "test:browser": "node tests/browser.mjs",
-    "test:ui": "node tests/ui.mjs"
+    "test:duty": "node tests/duty.mjs",
+    "test:shop": "node tests/shop.mjs && node tests/basket.mjs",
+    "test:route": "node tests/route.mjs",
+    "check:route": "node --experimental-strip-types scripts/check-route.mjs",
+    "test:release": "node --experimental-strip-types tests/release.mjs",
+    "test:upgrade": "node tests/upgrade.mjs",
+    "test:ui": "node tests/ui.mjs",
+    "test:network": "node tests/network.mjs && node tests/discovery.mjs && node tests/reader.mjs && node tests/copies.mjs && node tests/chat.mjs && node tests/jade.mjs",
+    "test:gossip": "node --experimental-strip-types tests/gossip.mjs",
+    "test:world": "node tests/world.mjs",
+    "relay:init": "node --experimental-strip-types relay/start.mjs --init",
+    "relay": "node --experimental-strip-types relay/start.mjs",
+    "test:relay": "node --experimental-strip-types tests/relay-server.mjs && node --experimental-strip-types tests/relay.mjs && node --experimental-strip-types tests/relay-paths.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.66.0",
@@ -17,5 +30,8 @@
     "typescript": "5.9",
     "vite": "^7.3.8",
     "vite-plugin-singlefile": "^2.3.4"
+  },
+  "dependencies": {
+    "ws": "8.23.3"
   }
 }

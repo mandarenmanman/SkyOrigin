@@ -24,7 +24,7 @@ export function workSwitch(s: Island, r: Role, detail = false) {
 }
 export function warehouse(s: Island): Pane {
   const sources: Record<Resource, [string, string]> = {
-    wood: ['dock', '云港 · 每小时补给 3 份'],
+    wood: ['dock', '云港 · 每小时补给 ' + (s.roots.includes('ridge') ? 4 : 3) + ' 份'],
     wheat: ['field', '麦田 · 收割后送去研磨'],
     flour: ['mill', '水磨坊 · 磨成面粉'],
     bread: ['oven', '烘焙坊 · 岛民的口粮'],
@@ -39,7 +39,12 @@ export function warehouse(s: Island): Pane {
   })
   return {
     title: '岛上仓库',
-    body: `<div class="bins">${bins.join('')}</div>` + hint('轻点物资，前往它的产地。'),
+    body:
+      `<div class="bins">${bins.join('')}</div>` +
+      hint('轻点物资，前往它的产地。') +
+      (s.stall && Number.isSafeInteger(s.stall.stock) && s.stall.stock >= 0
+        ? row('shop:home', '面包铺另存 ' + s.stall.stock + ' 个', '查看居民留粮和履约预留。', item('bread'))
+        : ''),
   }
 }
 function quantity(s: Island, k: Resource, n: number, output = false) {
@@ -51,17 +56,28 @@ export function workshop(view: string, s: Island): Pane {
   const work = (id: string, label: string, yes: boolean, fail: string) =>
     yes ? btn('job:' + id, label) : btn('bag', fail + ' · 查看仓库', 'alt')
   const recipe = (...parts: string[]) => '<div class="process">' + parts.join('') + '</div>'
+  if (s.drySince !== null && (view === 'field' || view === 'mill')) {
+    return {
+      title: view === 'field' ? '岛西 · 麦田' : '岛东 · 水磨坊',
+      body:
+        '<h3>缺水停工</h3><p>引水渠断流了。修好水渠，麦田和磨坊才能继续作业。</p>' +
+        workSwitch(s, view === 'field' ? 'farmer' : 'miller') +
+        btn('canal', '检查引水渠'),
+    }
+  }
   if (view === 'field') {
+    const crop = s.roots.includes('lake') ? 8 : 6
     const wait = Math.ceil(untilRipe(s))
     return {
       title: '岛西 · 麦田',
       body:
         `<div class="lead">${item('wheat')}<div><h3>${wait ? '麦苗正在生长' : '麦穗金黄，正好收割'}</h3>
-        <p>${wait ? '回到岛上，再过 ' + wait + ' 分钟就能收割。' : '每次收获 6 捆小麦，55 分钟后再次成熟。'}</p>
+        <p>${wait ? '回到岛上，再过 ' + wait + ' 分钟就能收割。' : '每次收获 ' + crop + ' 捆小麦，55 分钟后再次成熟。'}</p>
         <progress max="${growTime}" value="${growTime - wait}" aria-label="麦田生长进度"></progress>
       </div></div>` +
         workSwitch(s, 'farmer') +
-        btn('job:field', wait ? '等待成熟' : '收获小麦　+6', 'btn', !wait),
+        btn('job:field', wait ? '等待成熟' : '收获小麦　+' + crop, 'btn', !wait) +
+        row('canal', '引水渠', '水量充足', item('build')),
     }
   }
   if (view === 'mill') {
@@ -87,6 +103,7 @@ export function workshop(view: string, s: Island): Pane {
         quantity(s, 'bread', 2, true),
       ) +
       workSwitch(s, 'baker') +
-      work('oven', '点火烘焙　+2', stock.wood >= 1 && stock.flour >= 1, '材料不足'),
+      work('oven', '点火烘焙　+2', stock.wood >= 1 && stock.flour >= 1, '材料不足') +
+      row('shop:home', '桂婶的面包铺', '拨出面包、留粮或向朋友签发麦穗印。', portrait('baker')),
   }
 }

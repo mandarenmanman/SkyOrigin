@@ -1,5 +1,6 @@
 node_modules/
 dist/
 .cache/
+relay/.local/
 *.log
 .DS_Store

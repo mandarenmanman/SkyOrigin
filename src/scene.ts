@@ -2,6 +2,7 @@ import islandURL from './assets/qiyun-summer.png'
 import skyURL from './assets/sky-summer.png'
 import { drawResident } from './residents'
 import { drawDecor, type Decor } from './decor'
+import { tickWalk, type Visitor } from './walk'
 import { clock, roles, untilRipe, growTime, type Island, type Role } from './state'
 
 const W = 1672,
@@ -19,6 +20,8 @@ export const slots: Point[] = [
   [698, 364],
   [961, 541],
   [599, 613],
+  [567, 333],
+  [1130, 510],
 ]
 export const sites: Record<string, { name: string; point: Point; box: Box }> = {
   library: { name: '藏书楼', point: [873, 169], box: [682, 47, 1102, 314] },
@@ -181,6 +184,8 @@ export class Scene {
   held = false
   placing?: { kind: Decor; from?: number }
   hits: { id: string; x: number; y: number; r: number }[] = []
+  guests: Visitor[] = []
+  hideGuests = false
   pins: HTMLElement
   dirty = true
   constructor(canvas: HTMLCanvasElement, pins: HTMLElement, s: Island) {
@@ -259,12 +264,18 @@ export class Scene {
     return ''
   }
   update(dt: number, running: boolean) {
+    for (const guest of this.guests)
+      if (guest.path?.length) {
+        tickWalk(guest, dt)
+        this.dirty = true
+      }
     if (running) {
       if (this.s.motion) this.wind += dt
       roles.forEach((r, i) => {
         if (this.s.work[r]) this.npc[i] += dt * this.s.speed
       })
-      if (this.s.repaired && this.s.motion) this.wheel += dt * Math.sqrt(this.s.speed) * 0.63
+      if (this.s.repaired && this.s.motion && this.s.drySince === null)
+        this.wheel += dt * Math.sqrt(this.s.speed) * 0.63
     }
     if (this.land && (!this.held || this.dirty)) {
       this.draw()
@@ -307,7 +318,11 @@ export class Scene {
       })
     }
     roles.forEach((r, i) => {
-      const { x, y, dir, mode, back } = walkers(r, this.npc[i] + phases[i])
+      const gathering = this.s.drySince !== null && r !== 'baker'
+      const { x, y, dir, mode, back } = walkers(
+        gathering ? 'farmer' : r,
+        this.npc[i] + phases[i] + (gathering && r === 'miller' ? 13 : 0),
+      )
       const h = clamp(59 + (y - 410) * 0.042, 54, 68) * clamp(0.46 / this.base, 1, 1.3)
       objects.push({
         y,
@@ -327,6 +342,39 @@ export class Scene {
         },
       })
     })
+    if (!this.hideGuests)
+      for (const guest of this.guests) {
+        const { x, y } = guest
+        objects.push({
+          y,
+          paint: () => {
+            c.save()
+            const moving = !!guest.path?.length
+            drawResident(
+              c,
+              'farmer',
+              x,
+              y,
+              66,
+              guest.direction ?? 1,
+              moving ? (guest.time ?? 0) : t,
+              moving ? 'walk' : 'idle',
+              !!guest.back && moving,
+            )
+            c.font = 'bold 17px "Microsoft YaHei", sans-serif'
+            c.textAlign = 'center'
+            const label = guest.name.slice(0, 12)
+            const w = c.measureText(label).width + 24
+            c.fillStyle = '#214e48ee'
+            c.beginPath()
+            c.roundRect(x - w / 2, y - 101, w, 28, 14)
+            c.fill()
+            c.fillStyle = '#fff4c7'
+            c.fillText(label, x, y - 81)
+            c.restore()
+          },
+        })
+      }
     objects.sort((a, b) => a.y - b.y).forEach((o) => o.paint())
     this.light(c, t)
     this.air(c, t)

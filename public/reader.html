@@ -1,0 +1,788 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>云上书信 · 天空之城文字客户端</title>
+  <style>
+    :root {
+      color: #302e24;
+      background: #faf7ed;
+      font:
+        16px/1.7 'Microsoft YaHei',
+        sans-serif;
+    }
+    body {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+    h1,
+    h2,
+    h3 {
+      font-family: KaiTi, serif;
+      line-height: 1.3;
+      margin: 8px 0 14px;
+    }
+    h1 {
+      font-size: 2.4rem;
+      letter-spacing: 0.12em;
+    }
+    h2 {
+      font-size: 1.4rem;
+      color: #26574f;
+    }
+    header {
+      border-top: 3px double #a27b46;
+      padding: 20px 0 4px;
+    }
+    small,
+    summary {
+      color: #675539;
+    }
+    small {
+      font-size: 14px;
+    }
+    summary {
+      cursor: pointer;
+    }
+    p {
+      margin: 6px 0 14px;
+      white-space: pre-wrap;
+    }
+    button,
+    input,
+    textarea {
+      font: inherit;
+      border-radius: 5px;
+    }
+    button {
+      background: #26574f;
+      color: white;
+      padding: 7px 16px;
+      cursor: pointer;
+      border: 1px solid #26574f;
+    }
+    button + button {
+      background: #f8f5ec;
+      color: #26574f;
+    }
+    button:disabled {
+      opacity: 0.53;
+      cursor: default;
+    }
+    textarea,
+    input {
+      box-sizing: border-box;
+      display: block;
+      width: 100%;
+      background: white;
+      color: #302e24;
+      border: 1px solid #baaa86;
+      padding: 7px 10px;
+      margin: 6px 0 14px;
+      resize: vertical;
+    }
+    textarea#signal,
+    textarea#answer,
+    code {
+      font: 14px/1.45 monospace;
+      word-break: break-all;
+      user-select: all;
+    }
+    #answer {
+      height: 66px;
+    }
+    section,
+    article {
+      padding: 20px 0;
+      border-top: 1px solid #c4b694;
+      overflow-wrap: anywhere;
+    }
+    #connection {
+      display: block;
+      padding: 8px 12px;
+      background: #e1ecdf;
+      color: #234a3b;
+      margin: 14px 0;
+    }
+    #cover {
+      width: 100%;
+      max-height: 320px;
+      object-fit: contain;
+    }
+    #request {
+      background: #f6e2bb;
+      padding: 16px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+      column-gap: 32px;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    @media (max-width: 680px) {
+      main {
+        display: block;
+      }
+      body {
+        padding: 14px;
+      }
+    }
+  </style>
+  <header>
+    <small>天空之城　／　文字客户端　·　直连试读</small>
+    <h1>云上书信</h1>
+    <p>与朋友各自打开一座岛，交换一页亲手写的书。</p>
+    <details>
+      <summary>本次试读的身份</summary>
+      <p>每次重载生成新身份。书稿、公开设置和对方的书页只保留到本次关闭，主动收藏的书页另存于本机。</p>
+      <code id="publicKey"></code>
+    </details>
+    <output id="connection" role="status">正在准备本机身份…</output>
+  </header>
+  <main>
+    <div>
+      <section id="pair">
+        <h2>接收直连提议</h2>
+        <p>请朋友在游戏的「云港 → 航图」发起直连。只导入可信朋友私下发来的提议。连接文件含本机网络信息。</p>
+        <label>提议文件<input id="file" type="file" accept=".json,application/json" /></label>
+        <label>也可直接粘贴<textarea id="signal" maxlength="48000" rows="3"></textarea></label>
+        <button id="inspect" disabled>核对提议</button>
+        <div id="confirm" hidden>
+          <p>请与朋友核对下方公钥</p>
+          <code id="remoteKey"></code>
+          <p></p>
+          <button id="accept">已确认，生成应答</button>
+        </div>
+        <div id="out" hidden>
+          <p>请把应答私下交回发起人，请对方导入并确认。</p>
+          <textarea id="answer" readonly></textarea><button id="copy">复制应答</button>
+        </div>
+      </section>
+      <section id="live" hidden>
+        <h2 id="friend">直连岛主</h2>
+        <div class="actions">
+          <button id="visit">申请登岛读书</button><button id="photos">看公开明信片</button
+          ><button id="revoke" hidden>结束接待</button><button id="bye">断开</button>
+        </div>
+        <div id="request" hidden>
+          <p>朋友申请登岛。允许后将提供你已经公开的书页。</p>
+          <button id="approve">同意</button><button id="decline">婉拒</button>
+        </div>
+        <div id="pictures" hidden>
+          <img id="cover" alt="对方公开的明信片" hidden />
+          <p id="caption"></p>
+          <div id="choices" class="actions"></div>
+        </div>
+        <div id="books"></div>
+      </section>
+      <section>
+        <h2>我的收藏</h2>
+        <div id="shelf"></div>
+      </section>
+    </div>
+    <div>
+      <section>
+        <h2>我的书架 · 笺云岛</h2>
+        <label>标题<input id="title" maxlength="28" value="茶香饭" /></label>
+        <label
+          >正文<textarea rows="5" id="body" maxlength="4000">
+取一盏新茶，沥去茶叶。用茶汤焖饭，揭盖时，米香里有淡淡的回甘。</textarea>
+        </label>
+        <div class="actions">
+          <button id="share">公开书页</button><button id="withdraw" disabled>撤回</button>
+        </div>
+        <small id="visibility">仅自己可见。编辑后需要重新公开。</small>
+      </section>
+      <section>
+        <h2>送一张风景</h2>
+        <p>可选一张自己的图片。缩放后的明信片只在本次连接中按需提供，不授予登岛权限。</p>
+        <input type="file" id="image" accept="image/png,image/jpeg,image/webp" aria-label="选择照片" />
+        <div class="actions">
+          <button id="publishPhoto">公开照片</button><button id="hidePhoto" disabled>撤回</button>
+        </div>
+        <small id="photoStatus">还没有公开照片。</small>
+      </section>
+    </div>
+  </main>
+  <script type="module">
+    // This small responding client has no dependencies on the game or its assets.
+    // The host's pre-arranged membership is confirmed over a trusted file exchange.
+    const $ = (id) => document.getElementById(id)
+    const status = (t) => ($('connection').textContent = t)
+    const protocol = 'SkyOrigin/0.1',
+      worldId = 'sky-lake-01'
+    const islandId = crypto.randomUUID(),
+      features = ['library', 'visit/1', 'postcard/1']
+    const base = (type) => ({ protocol, worldId, type })
+    const msg = (type, op) => ({ ...base(type), op })
+    const visit = (op) => msg('visit/1', op)
+    const photo = (op, id = islandId) => ({ ...msg('postcard/1', op), islandId: id })
+    const utf = (t) => new TextEncoder().encode(t)
+    function encode(bytes) {
+      let s = ''
+      for (let i = 0; i < bytes.length; i += 16384) s += String.fromCharCode(...bytes.subarray(i, i + 16384))
+      return btoa(s).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+    }
+    function decode(s) {
+      requireOk(typeof s === 'string' && /^[a-zA-Z0-9_-]+$/.test(s))
+      return Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), (v) => v.charCodeAt(0))
+    }
+    const digest = async (bytes) => encode(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))
+    const sign = async (fields) =>
+      encode(
+        new Uint8Array(await crypto.subtle.sign('Ed25519', keys.privateKey, utf(JSON.stringify(fields)))),
+      )
+    const verify = async (fields, sig, pub = remote) =>
+      crypto.subtle.verify('Ed25519', pub, decode(sig), utf(JSON.stringify(fields)))
+    const stamp = (type, ...args) => [protocol, worldId, type, ...args]
+    const nonce = encode(crypto.getRandomValues(new Uint8Array(16)))
+    let keys,
+      key,
+      remote,
+      offer,
+      pc,
+      ch,
+      hello,
+      authenticated = false,
+      hosting = false,
+      visiting = false
+    let edition = 1,
+      book = null,
+      albumSeq = 1,
+      picture = null,
+      index = null,
+      transfer = null
+    let current = 0,
+      previous = '',
+      buf = null,
+      offset = 0,
+      timeout,
+      queue = Promise.resolve(),
+      bookQueue = Promise.resolve()
+    function requireOk(ok) {
+      if (!ok) throw new Error('消息未通过核对，已停止连接。')
+    }
+    function send(m) {
+      requireOk(ch?.readyState === 'open')
+      ch.send(JSON.stringify(m))
+    }
+    function stop(reason) {
+      clearTimeout(timeout)
+      authenticated = hosting = visiting = false
+      buf = transfer = null
+      $('live').hidden = true
+      $('signal').value = $('answer').value = ''
+      $('books').replaceChildren()
+      $('cover').removeAttribute('src')
+      if (pc) {
+        pc.onconnectionstatechange = null
+        if (ch) ch.onclose = null
+        pc.close()
+      }
+      status(reason + ' 如需重新连接，请刷新页面。')
+    }
+    function handle(id, action) {
+      $(id).onclick = async () => {
+        try {
+          await action()
+        } catch (e) {
+          status(e.message)
+        }
+      }
+    }
+    function render(tag, text, parent) {
+      const n = document.createElement(tag)
+      n.textContent = text
+      parent.append(n)
+      return n
+    }
+    const savedKey = 'skyorigin.reader.saved'
+    const saved = JSON.parse(localStorage.getItem(savedKey) || '[]')
+    function bookshelf() {
+      const node = $('shelf')
+      node.replaceChildren()
+      if (!saved.length) render('small', '还未收藏。读书无需付费，也不会产生任何承诺。', node)
+      for (const entry of saved) {
+        const d = render('details', '', node)
+        render('summary', entry.title + ' · ' + entry.name, d)
+        render('small', '上次同步 ' + new Date(entry.at).toLocaleString(), d)
+        render('p', entry.body, d)
+        render('button', '移除收藏', d).onclick = () => {
+          saved.splice(saved.indexOf(entry), 1)
+          persist()
+        }
+      }
+    }
+    function persist() {
+      localStorage.setItem(savedKey, JSON.stringify(saved))
+      bookshelf()
+    }
+    bookshelf()
+    async function inspect() {
+      $('confirm').hidden = true
+      const m = JSON.parse($('signal').value)
+      requireOk(
+        m.protocol === protocol &&
+          m.worldId === worldId &&
+          m.type === 'offer' &&
+          m.to === '' &&
+          m.sdp.length <= 48000 &&
+          /^a=candidate:/m.test(m.sdp) &&
+          !/^a=candidate:.* typ (?!host\b)/m.test(m.sdp) &&
+          /^m=application /m.test(m.sdp) &&
+          !/^m=(?!application )/m.test(m.sdp) &&
+          m.key !== key &&
+          m.services.includes('visit/1') &&
+          m.services.includes('library') &&
+          decode(m.ticket).length === 16,
+      )
+      const pub = await crypto.subtle.importKey('raw', decode(m.key), 'Ed25519', false, ['verify'])
+      requireOk(
+        await verify(stamp('offer', m.key, m.islandId, m.ticket, '', m.services, m.sdp), m.signature, pub),
+      )
+      remote = pub
+      offer = m
+      $('remoteKey').textContent = m.key
+      $('confirm').hidden = false
+    }
+    $('file').onchange = async () => {
+      const file = $('file').files[0]
+      if (file && file.size <= 48000) $('signal').value = await file.text()
+      else status('提议文件过大。')
+    }
+    $('signal').oninput = () => {
+      $('confirm').hidden = true
+    }
+    handle('inspect', inspect)
+    handle('accept', async () => {
+      $('accept').disabled = $('inspect').disabled = true
+      status('正在收集直连地址…')
+      pc = new RTCPeerConnection({ iceServers: [] })
+      timeout = setTimeout(() => stop('未能直连。'), 180000)
+      pc.onconnectionstatechange = () => {
+        if (['failed', 'disconnected'].includes(pc.connectionState)) stop('未能直连。')
+      }
+      pc.ondatachannel = (e) => {
+        if (
+          ch ||
+          e.channel.label !== 'sky' ||
+          !e.channel.ordered ||
+          e.channel.maxRetransmits !== null ||
+          e.channel.maxPacketLifeTime !== null
+        )
+          return stop('通道不兼容。')
+        ch = e.channel
+        ch.onclose = () => stop('已断开。')
+        ch.onopen = () => send({ ...base('hello'), key, nonce })
+        ch.onmessage = (e) => {
+          if (typeof e.data !== 'string' || e.data.length > 65536) return stop('消息过长。')
+          queue = queue.then(() => receive(JSON.parse(e.data))).catch(() => stop('消息未通过核对。'))
+        }
+      }
+      await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp })
+      await pc.setLocalDescription(await pc.createAnswer())
+      if (pc.iceGatheringState !== 'complete')
+        await new Promise((resolve) => {
+          pc.onicegatheringstatechange = () => {
+            if (pc.iceGatheringState === 'complete') resolve()
+          }
+        })
+      const sdp = pc.localDescription.sdp
+      const signature = await sign(stamp('answer', key, islandId, offer.ticket, offer.key, features, sdp))
+      $('answer').value = JSON.stringify({
+        ...base('answer'),
+        key,
+        islandId,
+        ticket: offer.ticket,
+        to: offer.key,
+        services: features,
+        sdp,
+        signature,
+      })
+      $('out').hidden = false
+      $('confirm').hidden = true
+      status('请交回应答。')
+    })
+    handle('copy', async () => {
+      $('answer').select()
+      await navigator.clipboard.writeText($('answer').value)
+      status('应答已复制。')
+    })
+    handle('bye', () => stop('已断开。'))
+    async function receive(m) {
+      requireOk(m.protocol === protocol && m.worldId === worldId)
+      if (!hello) {
+        requireOk(
+          m.type === 'hello' && m.key === offer.key && decode(m.nonce).length === 16 && m.nonce !== nonce,
+        )
+        hello = m
+        const signature = await sign(stamp('proof', key, m.key, nonce, m.nonce, islandId))
+        send({ ...base('proof'), member: islandId, signature })
+        return
+      }
+      if (!authenticated) {
+        requireOk(
+          m.type === 'proof' &&
+            m.member === offer.islandId &&
+            (await verify(stamp('proof', offer.key, key, hello.nonce, nonce, m.member), m.signature)),
+        )
+        clearTimeout(timeout)
+        authenticated = true
+        $('pair').hidden = true
+        $('live').hidden = false
+        $('photos').hidden = !offer.services.includes('postcard/1')
+        status('直连已核验。可以申请读书。')
+        return
+      }
+      if (
+        m.type === 'card' &&
+        m.owner === offer.key &&
+        m.islandId === offer.islandId &&
+        (await verify(stamp('card', m.islandId, m.owner, m.name, m.rev, m.services), m.signature))
+      ) {
+        $('friend').textContent = m.name
+      }
+      if (m.type === 'postcard/1' && offer.services.includes('postcard/1')) return photos(m)
+      if (m.type !== 'visit/1') return
+      if (m.op === 'request') $('request').hidden = false
+      if (m.op === 'leave') {
+        $('request').hidden = true
+        hosting = false
+        $('revoke').hidden = true
+      }
+      if (m.op === 'denied') {
+        visiting = false
+        buf = null
+        offset = 0
+        $('books').replaceChildren()
+        $('visit').disabled = false
+        status('朋友未开放登岛，或已结束本次接待。')
+      }
+      if (m.op === 'part' && visiting) await readPart(m)
+      if (m.op === 'albumChanged' && index) loadPhotos()
+    }
+
+    async function readPart(m) {
+      requireOk(
+        Number.isSafeInteger(m.size) &&
+          m.size > 0 &&
+          m.size <= 2097152 &&
+          m.offset === offset &&
+          m.data.length <= 16384,
+      )
+      if (!buf) buf = new Uint8Array(m.size)
+      requireOk(m.size === buf.length)
+      const data = decode(m.data)
+      buf.set(data, offset)
+      offset += data.length
+      if (offset !== buf.length) return
+      const ed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buf))
+      offset = 0
+      buf = null
+      const { seq, name, repaired, lofts, decor, books, recommendations, signature } = ed
+      requireOk(
+        ed.protocol === protocol &&
+          ed.worldId === worldId &&
+          ed.type === 'visit/1' &&
+          ed.op === 'edition' &&
+          ed.owner === offer.key &&
+          ed.islandId === offer.islandId &&
+          Number.isSafeInteger(seq) &&
+          seq > 0 &&
+          seq === m.seq &&
+          seq >= current &&
+          (seq !== current || signature === previous) &&
+          Array.isArray(books) &&
+          books.length <= 4096 &&
+          lofts.length <= 9 &&
+          books.every(
+            (b) =>
+              b.length === 4 && typeof b[2] === 'string' && typeof b[3] === 'string' && b[3].length <= 4000,
+          ),
+      )
+      requireOk(
+        await verify(
+          stamp(
+            'visit/1',
+            'edition',
+            ed.islandId,
+            ed.owner,
+            seq,
+            name,
+            repaired,
+            lofts,
+            decor,
+            books,
+            recommendations,
+          ),
+          signature,
+        ),
+      )
+      current = seq
+      previous = signature
+      for (let i = saved.length - 1; i >= 0; i--) {
+        const entry = saved[i]
+        if (entry.owner !== ed.owner || entry.islandId !== ed.islandId || entry.seq >= seq) continue
+        const row = books.find((b) => b[0] === entry.id)
+        if (row) Object.assign(entry, { name, title: row[2], body: row[3], seq, at: Date.now() })
+        else saved.splice(i, 1)
+      }
+      persist()
+      $('books').replaceChildren()
+      status('已获准阅读 · ' + name + ' 第 ' + seq + ' 版')
+      for (const [loft, title] of lofts) {
+        const section = render('section', '', $('books'))
+        render('h2', title, section)
+        const list = books.filter((b) => b[1] === loft)
+        if (!list.length) render('small', '这里还没有公开的书页。', section)
+        for (const [id, , title, body] of list) {
+          render('h3', title, section)
+          render('p', body, section)
+          const add = render('button', '收藏这页', section)
+          add.disabled = saved.some((b) => b.id === id && b.owner === ed.owner)
+          add.onclick = () => {
+            if (current !== seq || !authenticated) return
+            saved.push({ id, title, body, name, seq, owner: ed.owner, islandId: ed.islandId, at: Date.now() })
+            persist()
+            add.disabled = true
+          }
+        }
+      }
+    }
+    function publish() {
+      if (!hosting) return
+      bookQueue = bookQueue
+        .then(async () => {
+          if (!hosting) return
+          const v = {
+            ...visit('edition'),
+            islandId,
+            owner: key,
+            seq: edition,
+            name: '笺云岛',
+            repaired: false,
+            lofts: [['home', '临窗阁', -1]],
+            decor: [],
+            books: book ? [book] : [],
+            recommendations: [],
+          }
+          v.signature = await sign(
+            stamp('visit/1', 'edition', islandId, key, v.seq, v.name, false, v.lofts, [], v.books, []),
+          )
+          const data = utf(JSON.stringify(v))
+          for (let i = 0; hosting && i < data.length; i += 12288)
+            send({
+              ...visit('part'),
+              seq: v.seq,
+              size: data.length,
+              offset: i,
+              data: encode(data.slice(i, i + 12288)),
+            })
+        })
+        .catch(() => stop('未能提供书页。'))
+    }
+    handle('visit', () => {
+      visiting = true
+      send(visit('request'))
+      $('visit').disabled = true
+      status('已递上拜帖，请等岛主回应。')
+    })
+    handle('approve', () => {
+      hosting = true
+      $('request').hidden = true
+      $('revoke').hidden = false
+      publish()
+    })
+    function deny() {
+      hosting = false
+      $('request').hidden = true
+      $('revoke').hidden = true
+      send(visit('denied'))
+    }
+    handle('decline', deny)
+    handle('revoke', deny)
+    handle('share', () => {
+      const title = $('title').value.trim(),
+        text = $('body').value.trim()
+      if (!title || !text) return status('请填写标题和正文。')
+      book = ['one', 'home', title, text]
+      edition++
+      $('withdraw').disabled = false
+      $('visibility').textContent = '已公开《' + title + '》，只有经你允许的朋友可以阅读。'
+      publish()
+    })
+    handle('withdraw', () => {
+      book = null
+      edition++
+      $('withdraw').disabled = true
+      $('visibility').textContent = '已撤回。'
+      publish()
+    })
+
+    handle('publishPhoto', async () => {
+      const file = $('image').files[0]
+      if (!file || file.size > 8388608) return status('请选择不超过 8 MiB 的照片。')
+      const image = await createImageBitmap(file)
+      const ratio = Math.min(1, 960 / image.width, 960 / image.height)
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(image.width * ratio))
+      canvas.height = Math.max(1, Math.round(image.height * ratio))
+      canvas.getContext('2d', { alpha: false }).drawImage(image, 0, 0, canvas.width, canvas.height)
+      image.close()
+      const blob = await new Promise((r) => canvas.toBlob(r, 'image/webp', 0.85))
+      requireOk(blob && blob.type === 'image/webp')
+      let bytes = new Uint8Array(await blob.arrayBuffer())
+      const view = new DataView(bytes.buffer)
+      if (view.getUint32(12) === 0x56503858 && bytes[20] === 32 && view.getUint32(30) === 0x49434350) {
+        const n = view.getUint32(34, true)
+        const frame = bytes.slice(38 + n + (n % 2))
+        bytes = bytes.slice(0, 12 + frame.length)
+        bytes.set(frame, 12)
+        new DataView(bytes.buffer).setUint32(4, bytes.length - 8, true)
+      }
+      picture = { bytes, hash: await digest(bytes) }
+      albumSeq++
+      $('hidePhoto').disabled = false
+      $('photoStatus').textContent = '已公开本次选择的风景。'
+      if (authenticated) send(visit('albumChanged'))
+    })
+    handle('hidePhoto', () => {
+      picture = null
+      albumSeq++
+      $('hidePhoto').disabled = true
+      $('photoStatus').textContent = '已撤回。'
+      if (authenticated) send(visit('albumChanged'))
+    })
+    let pending = false
+    function loadPhotos() {
+      $('pictures').hidden = false
+      $('caption').textContent = '正在取目录…'
+      $('cover').hidden = true
+      $('choices').replaceChildren()
+      pending = true
+      transfer = null
+      send(photo('list', offer.islandId))
+    }
+    handle('photos', loadPhotos)
+    function get(item) {
+      if (transfer) return
+      $('cover').hidden = true
+      $('caption').textContent = '正在取图…'
+      transfer = { item, bytes: new Uint8Array(item[1]), offset: 0 }
+      send({ ...photo('get', offer.islandId), hash: item[0], seq: index.seq })
+    }
+    async function photos(m) {
+      if (m.op === 'list' && m.islandId === islandId) {
+        const items = picture ? [[picture.hash, picture.bytes.length, '笺云岛的风景', '']] : []
+        const seq = albumSeq,
+          cover = picture?.hash ?? null
+        const signature = await sign(stamp('postcard/1', 'index', islandId, key, seq, cover, items))
+        send({ ...photo('index'), owner: key, seq, cover, items, signature })
+        return
+      }
+      if (m.op === 'get') {
+        if (m.islandId !== islandId || !picture || picture.hash !== m.hash || m.seq !== albumSeq)
+          return send(photo('unavailable'))
+        for (let p = 0; p < picture.bytes.length; p += 12288)
+          send({
+            ...photo('chunk'),
+            seq: m.seq,
+            hash: m.hash,
+            offset: p,
+            data: encode(picture.bytes.slice(p, p + 12288)),
+          })
+        return
+      }
+      if (m.islandId !== offer.islandId) return
+      if (m.op === 'unavailable') {
+        pending = false
+        transfer = null
+        $('caption').textContent = '照片不可用。'
+        return
+      }
+      if (m.op === 'index' && pending) {
+        const { seq, owner, cover, items } = m
+        requireOk(
+          owner === offer.key &&
+            Number.isSafeInteger(seq) &&
+            seq > 0 &&
+            (!index || index.seq < seq || index.signature === m.signature) &&
+            items.length <= 64 &&
+            items.every(
+              (i) =>
+                i.length === 4 &&
+                Number.isSafeInteger(i[1]) &&
+                i[1] > 0 &&
+                i[1] <= 4194304 &&
+                decode(i[0]).length === 32,
+            ),
+        )
+        requireOk(
+          await verify(stamp('postcard/1', 'index', m.islandId, owner, seq, cover, items), m.signature),
+        )
+        pending = false
+        index = m
+        $('cover').removeAttribute('src')
+        if (!items.length) {
+          $('caption').textContent = '暂无公开照片。'
+          return
+        }
+        items.forEach((item, i) => {
+          render('button', '第 ' + (i + 1) + ' 张', $('choices')).onclick = () => get(item)
+        })
+        get(items.find((i) => i[0] === cover) ?? items[0])
+      }
+      if (m.op === 'chunk' && transfer) {
+        const { item, bytes, offset } = transfer
+        requireOk(m.seq === index.seq && m.offset === offset && m.hash === item[0] && m.data.length <= 16384)
+        const data = decode(m.data)
+        bytes.set(data, offset)
+        transfer.offset += data.length
+        if (transfer.offset !== bytes.length) return
+        const v = new DataView(bytes.buffer)
+        requireOk(
+          (await digest(bytes)) === m.hash &&
+            v.getUint32(0) === 0x52494646 &&
+            v.getUint32(8) === 0x57454250 &&
+            v.getUint32(4, true) + 8 === bytes.length,
+        )
+        const tag = v.getUint32(12)
+        requireOk(tag === 0x56503820 || tag === 0x5650384c)
+        const dims = v.getUint32(21, true)
+        const w = tag === 0x56503820 ? v.getUint16(26, true) : 1 + (dims & 16383)
+        const h = tag === 0x56503820 ? v.getUint16(28, true) : 1 + ((dims >>> 14) & 16383)
+        requireOk(w > 0 && h > 0 && w <= 4096 && h <= 4096)
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'image/webp' }))
+        const img = $('cover')
+        try {
+          img.src = url
+          await img.decode()
+          requireOk(img.naturalWidth === w && img.naturalHeight === h)
+          img.hidden = false
+        } finally {
+          URL.revokeObjectURL(url)
+        }
+        $('caption').textContent = [item[2], item[3]].filter(Boolean).join(' · ')
+        transfer = null
+      }
+    }
+    try {
+      keys = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify'])
+      key = encode(new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey)))
+      $('publicKey').textContent = key
+      $('inspect').disabled = false
+      status('等待可信朋友的提议 · ' + worldId)
+    } catch {
+      status('请使用支持 Ed25519 的新版浏览器。')
+    }
+  </script>
+</html>

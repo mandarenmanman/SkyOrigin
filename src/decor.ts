@@ -1,4 +1,4 @@
-export type Decor = 'peach' | 'lantern' | 'pavilion' | 'flowers'
+export type Decor = 'peach' | 'lantern' | 'pavilion' | 'flowers' | 'loft' | 'red' | 'gallery'
 type Context = CanvasRenderingContext2D
 type Paint = string | CanvasGradient
 
@@ -48,7 +48,7 @@ function paint(ctx: Context, kind: Decor) {
   }
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
-  const w = { peach: 26, lantern: 21, pavilion: 54, flowers: 39 }[kind]
+  const w = { peach: 26, lantern: 21, pavilion: 54, flowers: 39, loft: 54, red: 19, gallery: 51 }[kind]
   dab(7, -2, w + 5, 6, '#4647273d')
   dab(0, -1, w * 0.83, 4, '#372f3566')
 
@@ -185,7 +185,55 @@ function paint(ctx: Context, kind: Decor) {
     tuft(14, 0, 4)
   }
 
-  if (kind === 'pavilion') {
+  if (kind === 'gallery') {
+    bothSides(() => {
+      path('M36 -68H42V-4H36Z', '#803b27', '#4c2b21')
+      path('M36 -64V-5', '', '#efad54', 2)
+      path('M31 -1H48L45 -9H33Z', wash(-10, 0, '#fff0c7', '#b08c69'), '#75462e')
+      tuft(45, 1, 7)
+    })
+    path('M-46 -67H46V-18H-46Z', '#7e4225', '#442122', 2)
+    path('M-43 -64H43V-21H-43Z', '#ffe0a1', '#ce8a42', 2)
+    path(
+      'M-57 -67Q-40 -72 -33 -85Q0 -82 33 -85Q40 -72 57 -67Z',
+      wash(-83, -66, '#1e4154', '#329694', '#1f6671'),
+      '#48332b',
+      2,
+    )
+    for (let i = -8; i <= 8; i++) path(`M${i * 4} -84L${i * 6} -68`, '', '#92cabc', 1.4)
+    path('M-40 -88Q0 -83 40 -88M-59 -70Q-40 -64 0 -67Q40 -64 59 -70', '', '#fbc25a', 3)
+    path('M-23 -62H23V-50H-23Z', '#183b34', '#e79645')
+    ctx.fillStyle = '#fff5d1'
+    ctx.font = 'bold 10px KaiTi, serif'
+    ctx.textAlign = 'center'
+    ctx.fillText('风景画廊', 0, -52)
+    for (const x of [-27, 0, 27]) {
+      ctx.save()
+      ctx.translate(x, -36)
+      path('M-12 -10H12V11H-12Z', wash(-9, 10, x === 0 ? '#ed925e' : '#48bae4', '#ffffd9'), '#9d5e2e')
+      dab(x === 0 ? -6 : 6, -5, 3, 3, '#ffe88d')
+      path('M-11 6Q-8 -7 -4 -3L0 3L6 -1L11 6V10H-11Z', '#356b58')
+      path('M-11 10L-5 3L2 7L11 4V10Z', '#9bc654')
+      ctx.restore()
+    }
+  }
+  if (kind === 'red') {
+    path('M-18 1L-16 -9H2L6 1Z', wash(-9, 1, '#fff8d4', '#887075'), '#594638')
+    path('M-10 -8V-86H-5V-8Z', '#8c3325', '#50252b')
+    path('M-9 -9V-84 M-20 -78H36', '', '#f29649', 2)
+    path('M-21 -83Q-15 -80 2 -81L35 -83V-78H-21Z M-6 -58L8 -79H13L-6 -53Z', '#973e25', '#562927')
+    path('M-20 -82L35 -83 M-11 -14H-4 M-11 -70H-4 M23 -79V-68', '', '#ffe18e', 2)
+    dab(-7, -88, 5, 5, wash(-93, -83, '#fff3ba', '#ffbd41', '#852c18'))
+    dab(23, -50, 18, 20, wash(-72, -30, '#9c1c11', '#ff5a28', '#f52819', '#860f14'))
+    for (const w of [-16, -7, 7, 16]) {
+      path(`M${23 + w * 0.3} -68 Q${23 + w * 1.45} -52 ${23 + w * 0.3} -32`, '', '#ffc54b', 1.1)
+    }
+    path('M16 -69H30V-66H16Z M16 -34H30V-30H16Z M22 -29H24L26 -16H20Z', '#ffcb53', '#8f391b')
+    dab(14, -55, 4, 6, '#fff7bda6')
+    tuft(-14, -2, 5)
+  }
+
+  if (kind === 'pavilion' || kind === 'loft') {
     const stone = wash(-15, 0, '#fff2ca', '#b09780', '#fff4cf', '#a49084')
     const wood = wash(-58, -10, '#3a242d', '#94262a', '#d34829', '#8b2f26')
     path('M-49 -8 L-49 -15 L49 -15 L49 -8 L33 -3 H-33Z', stone, '#5d5060')
@@ -193,6 +241,24 @@ function paint(ctx: Context, kind: Decor) {
     path('M-39 -17 L-24 -21 H33 L39 -16 L26 -12 L-30 -13Z', '#7f4144')
     path('M-15 -10 H15 L21 -1 H-21Z', stone, '#835740')
     path('M-17 -7 H17 M-19 -4 H19 M-21 -1 H21', '', '#fff3c1', 1.3)
+    if (kind === 'loft') {
+      path('M-40 -58H40V-16H-40Z', wash(-56, -15, '#462328', '#ffcd79', '#ffecae'), '#542939')
+      path('M-13 -53H13V-13H-13Z', '#492433', '#c77d37', 2)
+      bothSides(() => {
+        for (let i = 0; i < 4; i++) {
+          const x = 16 + 6 * i
+          path(`M${x} -50V-22`, '', '#8a4030', 1.6)
+        }
+        path('M14 -41H39 M14 -35H39 M14 -28H39', '', '#9b4c2f', 1.8)
+        for (let y = -42; y < -17; y += 9) {
+          for (let j = 0; j < 5; j++) {
+            ctx.fillStyle = ['#fbd568', '#eb7f3d', '#69b3ab', '#fff6ce'][Math.floor(rand() * 4)]
+            ctx.fillRect(1 + j * 2.2, y - 6, 1.7, 6)
+          }
+          path(`M0 ${y}H12`, '', '#d39d66', 1)
+        }
+      })
+    }
     bothSides(() => {
       for (const [x, y] of [
         [26, -18],
@@ -250,6 +316,17 @@ function paint(ctx: Context, kind: Decor) {
       '#66422c',
     )
     path('M-6 -93 H6 M-2 -98 L0 -103', '', '#ffeb77', 1.6)
+    if (kind === 'loft') {
+      path('M-29 -63H29V-46H-29Z', '#153833', '#f6c36b', 1.7)
+      ctx.fillStyle = '#fff4b4'
+      ctx.textAlign = 'center'
+      ctx.font = 'bold 13px KaiTi, serif'
+      ctx.fillText('藏书阁', 0, -50)
+      path('M-29 -75L-18 -93H18L29 -75Z', '#ffe2a3', '#732e22', 2)
+      path('M-16 -90V-76 M16 -90V-76 M-8 -90V-76 M8 -90V-76 M0 -90V-76 M-22 -81H22', '', '#873f32', 2)
+      path('M-37 -97Q-25 -91 -14 -106H14Q25 -91 37 -97L30 -89H-30Z', tile, '#744531', 2)
+      path('M-36 -96Q-25 -90 -14 -105H14Q25 -90 36 -96', '', '#ffd579', 2)
+    }
     tuft(-42, -3, 5)
     tuft(39, -3, 7)
   }

@@ -8,6 +8,11 @@ import {
   people,
   kinds,
   advance,
+  canal,
+  expand,
+  room,
+  unlocked,
+  type Root,
   clock,
   fresh,
   log,
@@ -22,9 +27,15 @@ import {
   type Job,
   type Role,
 } from './state'
-import { hud, icon, item, key, button, group } from './ui'
-import { albumPane, panel, photoPane, type Pane } from './panels'
-import { loadPhotos, savePhoto, deletePhoto, snapshot, type Photo } from './photos'
+import { hud, icon, item, key, button, group, esc } from './ui'
+import { PortController } from './net/controller'
+import { Desk } from './world/desk'
+import { Bakery } from './bakery/panes'
+import { Steward } from './duty/steward'
+import { resumeWorld } from './world/registry'
+import { albumPane, panel, photoPane, orderPane, type Pane } from './panels'
+import { loadPhotos, savePhoto, deletePhoto, reorderPhoto, snapshot, type Photo } from './photos'
+import { dispatch, plans, validPlan } from './routes'
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!
 const canvas = $<HTMLCanvasElement>('#world'),
@@ -35,13 +46,43 @@ const canvas = $<HTMLCanvasElement>('#world'),
 const audio = new IslandAudio()
 let s: Island,
   storageOK = true
+let lastStored: string | null = null
+let outdated = false
 try {
-  s = restore(localStorage.getItem(storageKey))
+  lastStored = localStorage.getItem(storageKey)
+  s = restore(lastStored)
 } catch {
   s = fresh()
   storageOK = false
 }
 const scene = new Scene(canvas, pins, s)
+const bakery = new Bakery()
+let saveKey = storageKey
+const port = new PortController(s, scene, {
+  show: (view, p) => {
+    screen = view
+    present(p)
+  },
+  exit: () => mode('game'),
+  info: toast,
+  stored: () => storageOK,
+  change: changed,
+  screen: () => screen,
+  pins: updatePins,
+  save,
+})
+const steward = new Steward(s, port.harbor, save)
+const desk = new Desk(
+  port.harbor,
+  (view, p) => {
+    screen = view
+    present(p)
+  },
+  () => {
+    save()
+    if (!storageOK) throw new Error('存档未能写入，已暂停切换。')
+  },
+)
 let paused = false,
   camera = false,
   screen = '',
@@ -59,16 +100,40 @@ function toast(t: string) {
   clearTimeout(toastTimer)
   toastTimer = window.setTimeout(() => el.classList.remove('show'), 2400)
 }
+const outdatedMessage = '另一窗口更新了这座岛。当前窗口已停写并断开连接，请先复制未保存的文字，再重新载入。'
+function staleSave() {
+  if (outdated) return
+  outdated = true
+  storageOK = false
+  paused = true
+  port.harbor.shutdown()
+  const warning = document.createElement('div')
+  warning.id = 'outdated'
+  warning.setAttribute('role', 'alert')
+  warning.innerHTML = '<span>' + outdatedMessage + '</span>' + button('reloadSave', '重新载入', 'alt')
+  document.body.append(warning)
+  if (modal.open) warn(outdatedMessage)
+  sync(true)
+}
 function save() {
   try {
-    if (storageOK) localStorage.setItem(storageKey, JSON.stringify(s))
+    if (!ready || !storageOK) return false
+    if (localStorage.getItem(saveKey) !== lastStored) {
+      staleSave()
+      return false
+    }
+    const next = JSON.stringify(s)
+    if (next !== lastStored) localStorage.setItem(saveKey, next)
+    lastStored = next
+    return true
   } catch {
     storageOK = false
     toast('无法写入本地存档，请检查浏览器存储空间。')
+    return false
   }
 }
 function changed() {
-  save()
+  if (save()) port.harbor.change()
   sync(true)
   scene.dirty = true
 }
@@ -121,13 +186,26 @@ function pin(action: string, x: number, y: number, content: string, cl: string, 
   )
 }
 function updatePins() {
+  if (port.sailing) {
+    pins.innerHTML = port
+      .pins()
+      .map(({ id, name, slot }) => {
+        const [x, y] = slot < 0 ? sites.library.point : slots[slot]
+        return pin(id, x, y - (slot < 0 ? 10 : 112), esc(name), 'pin', esc(name))
+      })
+      .join('')
+    scene.camera()
+    return
+  }
   if (camera) {
     pins.innerHTML = ''
     return
   }
   if (scene.placing) {
     pins.innerHTML = slots
-      .map(([x, y], i) => (s.decor[i] ? '' : pin('at:' + i, x, y, icon('plus'), 'spot', '放在这里')))
+      .map(([x, y], i) =>
+        s.decor[i] || !unlocked(s, i) ? '' : pin('at:' + i, x, y, icon('plus'), 'spot', '放在这里'),
+      )
       .join('')
   } else {
     pins.innerHTML = ['library', 'mill', 'oven', 'field', 'dock']
@@ -148,7 +226,7 @@ function updatePins() {
             name,
           )
         if (!s.labels || id === 'field') return ''
-        return pin(id, x, y - 10, name, 'pin', name)
+        return pin(id, x, y - 10, name, id === 'dock' && port.knocking ? 'pin notice' : 'pin', name)
       })
       .join('')
   }
@@ -177,6 +255,13 @@ function open(id: string) {
 }
 let cancelDeletion: (() => void) | undefined
 function close() {
+  if (steward.busy) return
+  if (port.harbor.shop?.watching) port.harbor.watch(false)
+  if (steward.pending && !outdated && storageOK) {
+    if (screen === 'duty:leave') run('duty:return')
+    else toast('请先选择确认入账或放弃本次值守。')
+    return
+  }
   if (cancelDeletion) {
     cancelDeletion()
     cancelDeletion = undefined
@@ -214,6 +299,8 @@ const checked = (id: string) => $<HTMLInputElement>('#' + id).checked
 function mode(kind: 'game' | 'placement' | 'camera') {
   close()
   camera = kind === 'camera'
+  scene.hideGuests = camera
+  scene.dirty = true
   bar.hidden = kind !== 'game'
   temp.className = camera ? 'viewfinder' : ''
   if (kind !== 'placement') scene.placing = undefined
@@ -287,6 +374,64 @@ async function act(id: string) {
   if (keyId !== 'sound' && keyId !== 'music')
     audio.cue(keyId === 'library' || keyId === 'story' ? 'book' : 'tap')
   switch (keyId) {
+    case 'reloadSave':
+      window.location.reload()
+      return
+    case 'duty': {
+      try {
+        const pane = await steward.act(id)
+        screen = id
+        present(pane)
+        if (!steward.pending) {
+          scene.dirty = true
+          sync(true)
+        }
+      } catch (error) {
+        warn(error instanceof Error ? error.message : '无法读取值守记录。')
+      }
+      return
+    }
+    case 'bakery': {
+      try {
+        if (!storageOK) throw new Error('请先允许保存演练进度。')
+        const before = screen
+        const pane = await bakery.act(s.id, id)
+        if (screen === before) {
+          screen = id
+          present(pane)
+        }
+      } catch (err) {
+        warn(err instanceof Error ? err.message : '无法打开面包铺的演练账本。')
+      }
+      return
+    }
+    case 'talk': {
+      try {
+        await port.act(id)
+      } catch (err) {
+        warn(err instanceof Error ? err.message : '请检查直连状态。')
+      }
+      return
+    }
+    case 'world':
+      try {
+        await port.init()
+        await desk.act(id)
+      } catch (err) {
+        warn(err instanceof Error ? err.message : '世界记录不可用')
+      }
+      return
+    case 'jade':
+    case 'shop':
+    case 'relay':
+    case 'preview':
+    case 'net':
+      try {
+        await port.act(id)
+      } catch (err) {
+        warn(err instanceof Error ? err.message : '连接失败，请重试。')
+      }
+      return
     case 'close':
     case 'cancelDelete':
       close()
@@ -355,9 +500,25 @@ async function act(id: string) {
       finish(s.log[0].split('　')[1], arg === 'repair' ? 'build' : 'harvest')
       return
     }
+    case 'water':
+      if (!canal(s, arg === 'fix')) return warn('请检查可用木材。')
+      changed()
+      open('canal')
+      return
+    case 'expand':
+      if (!expand(s, arg as Root)) return warn('无法开拓这块土地。')
+      audio.cue('build')
+      changed()
+      open('tree')
+      return
+    case 'sendGrain':
+      if (!validPlan(arg) || !dispatch(s, arg)) return warn('请检查路线和物资。')
+      log(s, plans[arg].name + '，三趟小麦已安排发运。')
+      finish('运粮队出发了，回到世界树可查看进度。', 'harvest')
+      return
     case 'place':
     case 'move': {
-      if (Object.keys(s.decor).length >= slots.length) {
+      if (!room(s)) {
         warn('请先收起一件景物，腾出空地。')
         return
       }
@@ -366,8 +527,10 @@ async function act(id: string) {
       mode('placement')
       return
     }
+    case 'dismantle':
     case 'remove':
-      remove(s, +arg)
+      if (!remove(s, +arg, keyId === 'dismantle' ? value('destination') : undefined))
+        return warn('请先选择书目的去向。')
       finish('景物已收起，木材放回仓库。')
       return
     case 'at': {
@@ -384,17 +547,51 @@ async function act(id: string) {
       finish('欢迎回到' + name)
       return
     }
+    case 'saveCollection': {
+      const p = s.notes.find((n) => n.id === arg)
+      if (!p?.source) return
+      p.source.blurb = value('blurb')
+      p.published = !p.source.withdrawn && checked('public')
+      p.loft = s.lofts.length > 1 ? value('loft') : 'home'
+      changed()
+      open(p.loft === 'home' ? 'library' : 'library:' + p.loft)
+      return
+    }
+    case 'manuscript': {
+      const entry = port.harbor.jade?.get(arg)
+      const c = entry?.chain
+      if (!c || entry?.conflict || c.issuer !== port.harbor.me.key || c.steps.at(-1)?.op !== 'done')
+        return warn('只能整理自己已完成的交付。')
+      const text = c.steps
+        .filter((st) => st.op === 'deliver' || st.op === 'correct')
+        .map((st) => st.text)
+        .join('\n\n')
+      if (text.length > 4000) return warn('稿件超过单页上限，请从往来记录中分段摘录。')
+      open('write')
+      $<HTMLTextAreaElement>('#body').value = text
+      return
+    }
     case 'saveNote': {
       const title = value('title'),
         text = value('body'),
         published = checked('public')
       if (!title || !text) return warn('写好标题和正文，再放入藏书楼。')
       const prev = s.notes.find((n) => n.id === arg)
-      if (prev) Object.assign(prev, { title, text, published })
-      else s.notes.unshift({ id: crypto.randomUUID(), title, text, published })
+      const loft = s.lofts.length > 1 ? value('loft') : 'home'
+      if (!s.lofts.some((l) => l.id === loft)) return warn('这座阁楼已经搬迁了。')
+      if (prev) Object.assign(prev, { title, text, published, loft })
+      else
+        s.notes.unshift({
+          id: crypto.randomUUID(),
+          title,
+          text,
+          published,
+          loft,
+          inspiration: screen.startsWith('reflect:') ? screen.split(':')[1] : undefined,
+        })
       log(s, '整理了藏书楼的书架。')
       changed()
-      open('library')
+      open(loft === 'home' ? 'library' : 'library:' + loft)
       audio.cue('book')
       return
     }
@@ -426,6 +623,7 @@ async function act(id: string) {
     case 'shoot': {
       if (!camera) return
       audio.cue('photo')
+      scene.draw()
       const p: Photo = {
         id: crypto.randomUUID(),
         at: Date.now(),
@@ -456,20 +654,40 @@ async function act(id: string) {
     }
     case 'savePhoto': {
       const p = photos.find((p) => p.id === arg)!
-      await savePhoto({
+      const next = {
         ...p,
         title: value('title'),
         note: value('body'),
         published: checked('public') || checked('cover'),
         cover: checked('cover'),
-      })
+      }
+      if (next.published && !p.published && photos.filter((row) => row.published).length >= 64)
+        return warn('最多公开 64 张照片，请先撤回一张。')
+      await savePhoto(next)
+      if (
+        p.published !== next.published ||
+        (next.published && (p.cover !== next.cover || p.note !== next.note || p.title !== next.title))
+      )
+        port.harbor.photoChanged()
       await album()
       return
     }
     case 'deletePhoto':
       return ask('dropPhoto:' + arg, '这张照片将从本地相册移除。')
+    case 'order':
+      screen = 'order'
+      present(orderPane(photos))
+      return
+    case 'earlier':
+    case 'later':
+      await reorderPhoto(arg, keyId === 'earlier' ? -1 : 1)
+      port.harbor.photoChanged()
+      photos = await loadPhotos()
+      present(orderPane(photos))
+      return
     case 'dropPhoto':
       await deletePhoto(arg)
+      if (photos.some((p) => p.id === arg && p.published)) port.harbor.photoChanged()
       cancelDeletion = undefined
       await album()
       return
@@ -478,7 +696,14 @@ async function act(id: string) {
   }
 }
 function run(id: string) {
-  if (!ready || seen.has(id)) return
+  if (!ready || seen.has(id) || steward.busy) return
+  if (outdated) {
+    if (id === 'reloadSave') window.location.reload()
+    else if (id === 'close' || id === 'cancelDelete') close()
+    else if (modal.open) warn(outdatedMessage)
+    return
+  }
+  if (storageOK && steward.pending && id !== 'close' && !id.startsWith('duty:')) return
   seen.add(id)
   act(id)
     .catch((err) => {
@@ -490,6 +715,10 @@ function run(id: string) {
 document.addEventListener('click', (e) => {
   const el = (e.target as Element).closest<HTMLElement>('[data-do]')
   if (el?.dataset.do) run(el.dataset.do)
+})
+document.addEventListener('change', (e) => {
+  const input = e.target as HTMLInputElement
+  if (input.id === 'receive-file') void port.file(input).catch((err) => warn(err.message))
 })
 document.addEventListener('input', (e) => {
   const f = e.target as HTMLInputElement
@@ -504,11 +733,11 @@ document.addEventListener('input', (e) => {
 })
 document.addEventListener('keydown', (e) => {
   if (modal.open || e.metaKey || e.ctrlKey || e.altKey || !ready) return
-  if (e.key === 'Escape') run('cancel')
+  if (e.key === 'Escape') run(port.sailing ? 'net:back' : 'cancel')
   if (e.key === '0') run('home')
   if (e.key === '+' || e.key === '=') run('plus')
   if (e.key === '-') run('minus')
-  if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) {
+  if (e.code === 'Space' && !port.sailing && !(e.target instanceof HTMLButtonElement)) {
     e.preventDefault()
     run('pause')
   }
@@ -554,7 +783,8 @@ canvas.addEventListener('pointerup', (e) => {
   if (!pointers.delete(e.pointerId)) return
   if (!drag && !camera) {
     const k = scene.hit(e.clientX, e.clientY)
-    if (k) run(k)
+    if (port.sailing) void port.step(e.clientX, e.clientY, k).catch(() => toast('暂时无法读取这处风景。'))
+    else if (k) run(k)
   }
   canvas.style.cursor = 'grab'
 })
@@ -574,8 +804,8 @@ function frame(now: number) {
   if (now - prev < 1000 / 48) return
   const dt = prev ? Math.min(0.2, (now - prev) / 1000) : 0
   prev = now
-  const active = !paused && !modal.open && !scene.placing
-  if (active) advance(s, dt * s.speed)
+  const active = !paused && !modal.open && !scene.placing && !steward.pending
+  if (active && !port.sailing) advance(s, dt * s.speed)
   if (lastMinute !== Math.floor(s.seconds)) {
     lastMinute = Math.floor(s.seconds)
     sync()
@@ -587,7 +817,21 @@ function frame(now: number) {
   scene.held = !active
   scene.update(dt, active)
 }
-window.addEventListener('pagehide', save)
+window.addEventListener('pagehide', () => {
+  save()
+  port.harbor.shutdown()
+})
+window.addEventListener('storage', (e) => {
+  if (e.storageArea === localStorage) port.harbor.relay?.storageChanged(e)
+  if (
+    ready &&
+    storageOK &&
+    e.storageArea === localStorage &&
+    (e.key === saveKey || e.key === null) &&
+    localStorage.getItem(saveKey) !== lastStored
+  )
+    staleSave()
+})
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) save()
   prev = 0
@@ -598,14 +842,47 @@ window.addEventListener('resize', () => {
 })
 async function start() {
   $('#loading').insertAdjacentHTML('afterbegin', item('island'))
+  let problem = ''
+  if (storageOK)
+    try {
+      const target = await resumeWorld(s, port.harbor)
+      if (target) {
+        saveKey = target.key
+        lastStored = target.raw
+      }
+    } catch {
+      problem = '无法核对世界记录，已回到练习岛。'
+    }
+  canvas.setAttribute('aria-label', s.name + ' · 轻点建筑与居民互动')
   bar.innerHTML = hud(s)
   await scene.load()
   ready = true
+  if (storageOK) {
+    try {
+      const letter = await steward.resume()
+      if (letter) {
+        screen = 'duty:return'
+        present(letter)
+      }
+    } catch {
+      storageOK = false
+      paused = true
+      screen = 'duty:error'
+      present({
+        title: '值守记录待核对',
+        body:
+          '<article><p>本机签名、回执或库存无法对应。为保留原档，本次停止写入和联机。请用原浏览器和原存档重新打开。</p></article>' +
+          button('reloadSave', '重新载入'),
+      })
+    }
+  }
   sync(true)
   scene.update(0, true)
   $('#loading').style.opacity = '0'
   setTimeout(() => $('#loading').remove(), 550)
   if (!storageOK) toast('存档不可用，本次为临时游玩。')
+  else if (problem) toast(problem)
+  else if (port.harbor.certified) toast('已进入「' + port.harbor.certified.name + '」')
   if (s.music) {
     document.addEventListener(
       'pointerdown',
