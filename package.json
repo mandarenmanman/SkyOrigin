@@ -1,6 +1,6 @@
 {
   "name": "skyorigin",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -15,10 +15,11 @@
     "test:route": "node tests/route.mjs",
     "check:route": "node --experimental-strip-types scripts/check-route.mjs",
     "test:release": "node --experimental-strip-types tests/release.mjs",
-    "test:upgrade": "node tests/upgrade.mjs",
+    "test:upgrade": "node tests/upgrade.mjs dist/SkyOrigin-v0.2.0.zip && node tests/upgrade.mjs dist/SkyOrigin-v0.3.0.zip",
     "test:ui": "node tests/ui.mjs",
     "test:network": "node tests/network.mjs && node tests/discovery.mjs && node tests/reader.mjs && node tests/copies.mjs && node tests/chat.mjs && node tests/jade.mjs",
     "test:gossip": "node --experimental-strip-types tests/gossip.mjs",
+    "test:find": "node --experimental-strip-types tests/nearby.mjs && node --experimental-strip-types tests/nostr.mjs",
     "test:world": "node tests/world.mjs",
     "relay:init": "node --experimental-strip-types relay/start.mjs --init",
     "relay": "node --experimental-strip-types relay/start.mjs",
@@ -32,6 +33,7 @@
     "vite-plugin-singlefile": "^2.3.4"
   },
   "dependencies": {
+    "nostr-tools": "2.26.1",
     "ws": "8.23.3"
   }
 }

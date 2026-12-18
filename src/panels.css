@@ -607,6 +607,17 @@ progress::-webkit-progress-value {
   border: none;
   margin-top: 6px;
 }
+.find-mark {
+  display: inline-block;
+  font: bold 0.88em var(--print);
+  overflow-wrap: anywhere;
+}
+.field #find-urls,
+.field #find-code,
+.field #outgoing {
+  height: 84px;
+  word-break: break-all;
+}
 .knock {
   background: #f6e3b8;
   padding: 14px;

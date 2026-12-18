@@ -29,16 +29,17 @@ export type Entry = Header & {
 export type Bundle = { entry: Entry; card: Card | null }
 export const nowSeconds = () => Math.floor(Date.now() / 1000)
 export function validNode(value: unknown): value is NodeInfo {
+  return exact(value, 'id url') && sized(value.id, 32) && validURL(value.url)
+}
+export function validURL(url: unknown): url is string {
   if (
-    !exact(value, 'id url') ||
-    !sized(value.id, 32) ||
-    typeof value.url !== 'string' ||
-    value.url.length > 300 ||
-    !/^wss:\/\/[a-zA-Z0-9.:[\]-]+(?:\/[A-Za-z0-9._~/-]*)?$/.test(value.url)
+    typeof url !== 'string' ||
+    url.length > 300 ||
+    !/^wss:\/\/[a-zA-Z0-9.:[\]-]+(?:\/[A-Za-z0-9._~/-]*)?$/.test(url)
   )
     return false
   try {
-    const u = new URL(value.url)
+    const u = new URL(url)
     return (
       !!u.hostname &&
       u.port !== '0' &&
@@ -47,7 +48,7 @@ export function validNode(value: unknown): value is NodeInfo {
       !u.search &&
       !u.hash &&
       u.protocol === 'wss:' &&
-      (u.href === value.url || u.href === value.url + '/')
+      (u.href === url || u.href === url + '/')
     )
   } catch {
     return false

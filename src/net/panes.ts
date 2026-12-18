@@ -54,6 +54,7 @@ function chartRow(h: Harbor, id: string) {
 const modes = { open: '公开', quiet: '隐居', closed: '封闭' }
 export function chartPane(h: Harbor): Pane {
   const call = h.relay.contact.current
+  const find = h.finder
   const known = new Set([...h.peers.keys(), ...h.chart.cards.keys()])
   const connecting = h.pending || h.candidate
   const active = h.mode !== 'closed'
@@ -63,6 +64,18 @@ export function chartPane(h: Harbor): Pane {
     back: 'dock',
     body:
       requests.map((p) => requestRow(h, p)).join('') +
+      (active
+        ? row(
+            'find:home',
+            find.incoming ? '好友申请直连' : '自动发现好友',
+            find.current
+              ? '查看本次申请'
+              : find.room
+                ? '正在寻找 · 已发现 ' + find.room.peers.size + ' 人'
+                : '本机双开或公共中继，无需交换文件。',
+            item('compass'),
+          )
+        : '') +
       (call
         ? row(
             'relay:home',
@@ -91,7 +104,7 @@ export function chartPane(h: Harbor): Pane {
               (h.photos ? '允许看图' : '未开放看图'),
         item('settings'),
       ) +
-      (call
+      (call || find.current
         ? ''
         : connecting
           ? btn('net:pair', '继续交换连接文件')
@@ -104,12 +117,12 @@ export function chartPane(h: Harbor): Pane {
         : row(
             'relay:home',
             '社区中继',
-            h.relay.enabled ? '仅信令 · 选择节点与分享范围' : '严格直连 · 可导入入口',
+            h.relay.enabled ? '仅信令 · 选择节点与分享范围' : '社区节点未启用 · 可导入入口',
             item('compass'),
           )) +
       label('附近岛屿　' + h.peers.size + ' 座直连') +
       ([...known].map((id) => chartRow(h, id)).join('') ||
-        hint('航图还是空的。找一位在同一网络的朋友，私下交换连接文件。')) +
+        hint('航图还是空的。打开「自动发现好友」或手动交换连接文件。')) +
       row(
         'net:members',
         h.certified ? '已见证成员' : '测试组成员',
@@ -130,7 +143,7 @@ export function chartPane(h: Harbor): Pane {
       row('jade:list', '我的玉牌', '查看我签发和收下的承诺。', item('jade')) +
       row('net:metrics', '连接诊断', '核对名片收发、直连和信令流量。', item('scroll')) +
       hint(
-        h.relay.enabled
+        h.relay.enabled || find.room
           ? '中继仅转交协商信息，游戏正文走直连。'
           : '严格直连 · 不使用公网信令或中继 · 不消耗邀请名额',
       ),
@@ -159,7 +172,7 @@ function settingsPane(h: Harbor): Pane {
         .map(([k, v]) => btn('net:mode:' + k, v, h.mode === k ? 'chosen' : ''))
         .join('') +
       '</div>' +
-      '<article><p>公开时，已核验的岛主可以转发你的签名名片。隐居后停止发出本岛名片，已发出的名片仍可能流传。封闭会断开所有连接。</p></article>' +
+      '<article><p>公开时，已核验的岛主可以转发你的签名名片。隐居后停止发出本岛名片，已发出的名片仍可能流传。主动开启的好友发现会继续到本次结束。封闭会停止寻找并断开所有连接。</p></article>' +
       toggle(
         'net:photos',
         '允许看图',

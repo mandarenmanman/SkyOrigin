@@ -192,7 +192,8 @@ export function panel(view: string, s: Island): Pane {
       return {
         title: '云港',
         body:
-          row('net:chart', '航图 · 好友直连', '交换连接文件、看明信片或拜访好友。', item('compass')) +
+          row('find:home', '自动发现好友', '本机双开，或通过公共中继寻找朋友。', item('compass')) +
+          row('net:chart', '航图 · 好友直连', '查看连接、交换文件或拜访好友。', item('island')) +
           row(
             'world:home',
             activeWorld() ? '本世界 · 六个泊位' : '受邀小世界',
@@ -436,7 +437,7 @@ export function panel(view: string, s: Island): Pane {
           toggle('motion', '自然动效', '落花、飞鸟与流水', icon('sun'), s.motion) +
           row('fullscreen', '切换全屏', '', icon('fit')) +
           row('help', '操作说明', '单岛生活与好友直连', icon('help')) +
-          hint('天空之城 · SkyOrigin　v0.3.0　存档保存在当前浏览器。'),
+          hint('天空之城 · SkyOrigin　v0.4.0　存档保存在当前浏览器。'),
       }
     case 'help':
       return {

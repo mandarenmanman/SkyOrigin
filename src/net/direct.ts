@@ -36,7 +36,7 @@ export type Signal = Header &
 function fields(m: Omit<Signal, 'signature'>) {
   return [protocol, m.worldId, m.type, m.key, m.islandId, m.ticket, m.to, m.services, m.sdp]
 }
-export async function readSignal(raw: string, me: Member, world = worldId) {
+export async function readSignal(raw: string, me: Member, world = worldId, allowReflexive = false) {
   const data = parse(raw, 48000)
   if (data.protocol !== protocol) throw new Error('协议版本不兼容')
   if (data.worldId !== world) throw new Error('世界不同，无法直连')
@@ -55,7 +55,11 @@ export async function readSignal(raw: string, me: Member, world = worldId) {
     /^m=(?!application )/m.test(m.sdp) ||
     !/^a=fingerprint:sha-256 /im.test(m.sdp) ||
     !/^a=candidate:/m.test(m.sdp) ||
-    /^a=candidate:.* typ (?!host\b)/m.test(m.sdp) ||
+    m.sdp.split(/\r?\n/).some((line) => {
+      if (!/^a=candidate:/i.test(line)) return false
+      const fields = line.trim().split(/\s+/)
+      return fields[6] !== 'typ' || (fields[7] !== 'host' && !(allowReflexive && fields[7] === 'srflx'))
+    }) ||
     (m.type === 'offer' ? m.to !== '' : m.to !== me.key) ||
     !(await verify(m.key, fields(m), m.signature))
   )
@@ -69,11 +73,11 @@ type Hooks = {
   receive: (d: Direct, m: Data) => void | Promise<void>
   closed: (d: Direct, reason: string) => void
 }
-const failed = '未能直连，请确认设备在同一可达网络，重新交换连接文件。'
+const failed = '未能直连，请检查双方的网络或防火墙后重试。'
 export class Direct {
   readonly trace: Attempt
   private checkingAt = 0
-  private pc = new RTCPeerConnection({ iceServers: [] })
+  private pc: RTCPeerConnection
   private channel?: RTCDataChannel
   private local: Hello
   private remote?: Hello
@@ -90,7 +94,8 @@ export class Direct {
   sent = 0
   received = 0
   target = '等待连接'
-  constructor(me: Identity, hooks: Hooks) {
+  constructor(me: Identity, hooks: Hooks, stun = false) {
+    this.pc = new RTCPeerConnection({ iceServers: stun ? [{ urls: 'stun:stun.cloudflare.com:3478' }] : [] })
     this.trace = hooks.trace
     this.me = me
     this.hooks = hooks
@@ -100,7 +105,7 @@ export class Direct {
         this.close(failed)
     }
     this.pc.ondatachannel = (e) => this.bind(e.channel)
-    this.limit(180000, '本次连接已超时，请重新交换文件。')
+    this.limit(180000, '本次连接已超时，请重新发起连接。')
   }
   private limit(ms: number, reason: string) {
     clearTimeout(this.timer)

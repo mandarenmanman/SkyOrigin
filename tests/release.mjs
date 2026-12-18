@@ -35,7 +35,21 @@ async function extract(name) {
   return { files, cwd }
 }
 const game = await extract('SkyOrigin-v' + pkg.version + '.zip')
-assert.deepEqual(game.files.sort(), ['START_HERE.txt', 'index.html', 'reader.html'])
+assert.deepEqual(game.files.sort(), [
+  'START_HERE.txt',
+  'THIRD_PARTY_NOTICES.txt',
+  'index.html',
+  'reader.html',
+])
+const notices = await readFile(join(game.cwd, 'THIRD_PARTY_NOTICES.txt'), 'utf8')
+for (const lib of [
+  'nostr-tools ' + pkg.dependencies['nostr-tools'],
+  '@noble/ciphers',
+  '@noble/curves',
+  '@noble/hashes',
+  '@scure/base',
+])
+  assert.ok(notices.includes(lib))
 for (const name of game.files)
   assert.equal((await readFile(join(game.cwd, name))).equals(await readFile(join('dist', name))), true)
 assert.ok((await readFile(join(game.cwd, 'START_HERE.txt'), 'utf8')).includes(pkg.version))

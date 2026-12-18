@@ -14,18 +14,24 @@ const stages: Record<Stage, string> = {
 }
 const bytes = (n: number) => (n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KiB')
 export function diagnostics(h: Harbor): Pane {
-  const report = h.metrics.report(h.relay.enabled)
+  const report = h.metrics.report(h.relay.enabled || !!h.finder.room)
   const { cards: c, signal: t, direct: attempts } = report
   const download =
     'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(report, null, 2))
-  const mode = h.relay.enabled ? '允许社区信令' : '严格直连'
+  const mode = h.finder.room
+    ? h.finder.room.scope === 'local'
+      ? '本机发现'
+      : '公共中继'
+    : h.relay.enabled
+      ? '允许社区信令'
+      : '严格直连'
   return {
     title: '连接诊断',
     back: 'net:chart',
     body:
       `<h3 class="subtitle">${mode} · ${h.peers.size} 座直连</h3>
     <article><b>名片核对</b><p>收录 ${c.accepted} · 重复 ${c.duplicate} · 旧版 ${c.stale}<br>缺证 ${c.missing} · 冲突 ${c.conflict} · 无效 ${c.invalid}</p></article>
-    <article><b>社区信令</b><p>尝试 ${t.attempted} · 探测 ${t.probed} · 已核验 ${t.authenticated}<br>登记与续期 ${t.registrations} · 联系 ${t.requests} · 异常 ${t.failures}</p>
+    <article><b>发现与社区信令</b><p>尝试 ${t.attempted} · 探测 ${t.probed} · 已核验 ${t.authenticated}<br>登记与续期 ${t.registrations} · 联系 ${t.requests} · 异常 ${t.failures}</p>
     <small>发 ${bytes(t.sentBytes)} · 收 ${bytes(t.receivedBytes)}</small></article>` +
       '<h3 class="subtitle">最近直连 · ' +
       attempts.length +

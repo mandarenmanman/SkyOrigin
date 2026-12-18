@@ -7,12 +7,14 @@ import assert from 'node:assert/strict'
 export const failures = []
 const browsers = []
 export async function player(name, portrait = false, url = 'dist/index.html', relay) {
+  const preview = /^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)
+  const game = preview || url === 'dist/index.html'
   await mkdir('.cache', { recursive: true })
   const channel = (browsers.length && process.env.SKY_PEER_BROWSER) || process.env.SKY_BROWSER || 'chrome'
   const browser = await chromium.launch({
     channel,
     headless: true,
-    args: relay ? ['--ignore-certificate-errors-spki-list=' + relay.pin] : [],
+    args: relay?.pin ? ['--ignore-certificate-errors-spki-list=' + relay.pin] : [],
   })
   browsers.push(browser)
   const context = await browser.newContext({
@@ -79,7 +81,7 @@ export async function player(name, portrait = false, url = 'dist/index.html', re
     await page.mouse.move(1, 1)
     await page.waitForTimeout(220)
     await page.screenshot({ path: '.cache/net-' + label + '.jpg', quality: 88 })
-    if (url === 'dist/index.html' && (await $('#dialog').isVisible())) {
+    if (game && (await $('#dialog').isVisible())) {
       assert.ok(await $('.pane').evaluate((el) => el.scrollWidth <= el.clientWidth + 2), 'overflow ' + label)
     }
   }
@@ -100,11 +102,11 @@ export async function player(name, portrait = false, url = 'dist/index.html', re
   }
   const code = () => $('#outgoing').inputValue()
   const nav = async () => {
-    await page.goto(pathToFileURL(resolve(url)).href)
-    if (url === 'dist/index.html') await settle()
+    await page.goto(preview ? url : pathToFileURL(resolve(url)).href)
+    if (game) await settle()
   }
   await nav()
-  if (url !== 'dist/index.html') return { page, $, capture, lines, nav }
+  if (!game) return { page, $, capture, lines, nav }
   await click('profile')
   await $('#islandName').fill(name)
   await click('rename')

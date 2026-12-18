@@ -423,6 +423,7 @@ async function act(id: string) {
       return
     case 'jade':
     case 'shop':
+    case 'find':
     case 'relay':
     case 'preview':
     case 'net':

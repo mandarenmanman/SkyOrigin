@@ -10,7 +10,16 @@ const { version, scripts, dependencies } = JSON.parse(
 )
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Unsupported package version')
 const zip = 'SkyOrigin-v' + version + '.zip'
-const files = ['index.html', 'reader.html', 'START_HERE.txt']
+const packages = ['nostr-tools', '@noble/ciphers', '@noble/curves', '@noble/hashes', '@scure/base']
+const notices = await Promise.all(
+  packages.map(async (name) => {
+    const dir = new URL('../node_modules/' + name + '/', import.meta.url)
+    const pkg = JSON.parse(await readFile(new URL('package.json', dir), 'utf8'))
+    return name + ' ' + pkg.version + '\n\n' + (await readFile(new URL('LICENSE', dir), 'utf8')).trim()
+  }),
+)
+await writeFile(join(dist, 'THIRD_PARTY_NOTICES.txt'), notices.join('\n\n--------\n\n') + '\n')
+const files = ['index.html', 'reader.html', 'START_HERE.txt', 'THIRD_PARTY_NOTICES.txt']
 for (const file of files) {
   const content = await readFile(join(dist, file), 'utf8')
   if (!content.trim()) throw new Error('Empty file: ' + file)

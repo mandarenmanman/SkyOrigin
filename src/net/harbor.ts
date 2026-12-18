@@ -37,6 +37,7 @@ import { Viewer, servePhotos } from './album.ts'
 import { RelayPort } from '../relay/port.ts'
 import { Counter } from '../shop/counter.ts'
 import { Metrics } from './metrics.ts'
+import { Finder } from '../discovery/finder.ts'
 
 export type Mode = 'open' | 'quiet' | 'closed'
 type Settings = {
@@ -74,6 +75,7 @@ export class Harbor {
   receipts!: Receipts
   chats!: Chats
   relay!: RelayPort
+  finder!: Finder
   shop!: Counter
   metrics = new Metrics()
   peers = new Map<string, Peer>()
@@ -135,6 +137,7 @@ export class Harbor {
     this.me = me
     this.shop = new Counter(this, this.island, this.save, this.update)
     await this.shop.load()
+    this.finder = new Finder(this, this.update)
     this.relay = new RelayPort(this, this.update)
     await this.relay.load()
     this.lastName = this.island.name
@@ -159,6 +162,7 @@ export class Harbor {
     const previous = this.mode
     this.mode = mode
     if (mode === 'closed') {
+      this.finder.stop()
       // Local access must close even if persisting a withdrawal fails.
       try {
         await this.relay.restrict(true)
@@ -213,36 +217,49 @@ export class Harbor {
     await this.remember()
     this.update('已登记测试组成员')
   }
-  create(relayed = false) {
+  compatible(m: Member) {
+    if (m.islandId === this.me.islandId || m.key === this.me.key) return false
+    if (this.certified && this.chart.members.get(m.islandId)?.key !== m.key) return false
+    for (const item of this.chart.members.values())
+      if ((item.islandId === m.islandId) !== (item.key === m.key)) return false
+    return true
+  }
+  create(source: 'file' | 'community' | 'find' = 'file', stun = false) {
     if (this.mode === 'closed') throw new Error('请先打开云港')
-    if (!relayed && this.relay.contact.current) throw new Error('请先结束正在进行的中继联系。')
+    if (source !== 'community' && this.relay.contact.current) throw new Error('请先结束正在进行的中继联系。')
+    if (source !== 'find' && this.finder.current) throw new Error('请先处理好友的直连申请。')
     if (this.pending) throw new Error('请先完成或取消本次连接')
-    const link = new Direct(this.me, {
-      trace: this.metrics.begin(relayed ? 'signal' : 'file'),
-      authenticated: (d) => this.connected(d),
-      receive: (d, m) => this.receive(d, m),
-      closed: (d, message) => {
-        this.relay.contact.directEnded(d, message)
-        if (this.pending === d) {
-          this.pending = undefined
-          this.output = ''
-          this.candidate = undefined
-        }
-        const id = d.other?.islandId
-        const peer = id && this.peers.get(id)
-        if (peer && peer.link === d) {
-          this.shop.away.delete(peer.other.key)
-          clearTimeout(peer.timeout)
-          peer.viewer.cancel()
-          this.copies.disconnected(peer)
-          this.chats.disconnect(peer)
-          this.peers.delete(peer.other.islandId)
-        }
-        if (!this.peers.size) clearInterval(this.timer)
-        this.info = message
-        this.update(message)
+    const link = new Direct(
+      this.me,
+      {
+        trace: this.metrics.begin(source === 'file' ? 'file' : 'signal'),
+        authenticated: (d) => this.connected(d),
+        receive: (d, m) => this.receive(d, m),
+        closed: (d, message) => {
+          this.relay.contact.directEnded(d, message)
+          this.finder.directEnded(d, message)
+          if (this.pending === d) {
+            this.pending = undefined
+            this.output = ''
+            this.candidate = undefined
+          }
+          const id = d.other?.islandId
+          const peer = id && this.peers.get(id)
+          if (peer && peer.link === d) {
+            this.shop.away.delete(peer.other.key)
+            clearTimeout(peer.timeout)
+            peer.viewer.cancel()
+            this.copies.disconnected(peer)
+            this.chats.disconnect(peer)
+            this.peers.delete(peer.other.islandId)
+          }
+          if (!this.peers.size) clearInterval(this.timer)
+          this.info = message
+          this.update(message)
+        },
       },
-    })
+      source === 'find' && stun,
+    )
     this.pending = link
     return link
   }
@@ -263,6 +280,7 @@ export class Harbor {
       throw error
     })
     if (this.relay.contact.current) throw new Error('请先结束正在进行的中继联系。')
+    if (this.finder.current) throw new Error('请先处理好友的直连申请。')
     if (this.certified && this.chart.members.get(m.islandId)?.key !== m.key)
       throw new Error('尚无这位岛主的入会记录，请导入最新版世界记录。')
     if (this.peers.has(m.islandId)) throw new Error('已与这座岛直连')
@@ -315,6 +333,7 @@ export class Harbor {
     this.peers.set(other.islandId, peer)
     this.pending = undefined
     this.relay.contact.directEnded(d)
+    this.finder.directEnded(d)
     this.output = ''
     this.info = '身份核验完成 · 可以申请登岛'
     if (this.peers.size === 1)
@@ -544,6 +563,7 @@ export class Harbor {
         this.pending ||
         this.candidate ||
         this.relay.contact.current ||
+        this.finder.current ||
         this.chats.dms.size ||
         [...this.peers.values()].some(
           (p) => p.request || p.hosting || p.visiting !== 'none' || !p.link.features.includes('shop/1'),
@@ -553,6 +573,7 @@ export class Harbor {
       if (!this.shop.stall?.open || !this.shop.clients.length)
         throw new Error('请先开店，并与领印人建立直连。')
       this.relay.shutdown('岛主暂离')
+      this.finder.stop()
     }
     this.shop.presence(yes)
     if (!yes)
@@ -565,6 +586,7 @@ export class Harbor {
     this.update()
   }
   shutdown(final = true) {
+    this.finder?.stop()
     this.relay?.shutdown('云港已关闭', final)
     this.candidate = undefined
     this.pending?.close()

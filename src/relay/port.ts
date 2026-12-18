@@ -96,7 +96,7 @@ export class RelayPort {
       this.enabled = true
     } else {
       this.enabled = false
-      this.shutdown('已切换为严格直连')
+      this.shutdown('已关闭社区信令')
       for (const r of this.nodes.values()) r.auto = false
       localStorage.removeItem(this.optIn)
       await this.withdrawAll()

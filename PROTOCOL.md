@@ -2,7 +2,7 @@
 
 **v0.1 草案 · 第 6 稿**　｜　2026-12-15　｜　协议标识 `SkyOrigin/0.1`
 
-试玩版的具体报文、可选扩展、验证脚本和未实现范围见[实现记录](docs/IMPLEMENTATION.md)。游戏发行版本与协议标识分别演进。
+试玩版的具体报文、可选扩展、验证脚本和未实现范围见[实现记录](docs/IMPLEMENTATION.md)。图形端另可在直连之前使用[好友发现](#find)交换协商消息。游戏发行版本与协议标识分别演进。
 
 任何人都可以开发客户端，无需官方审批。两个客户端只要能连通，使用同一世界的成员记录并遵守下面三种消息的约定，就可以互相介绍岛屿。
 
@@ -450,3 +450,27 @@
   "signature": "Roay4nMTZWBOVOrhqJ98PLPHcBgUq-ANysVAMZUpLT_ZKeuqfA59dd-dDRQARUjD7zPFIx-iCAetiou1WmCxDQ"
 }
 ```
+
+
+<a name="find"></a>
+
+## 8　连接前的好友发现 · `SkyOrigin/Discovery-1`
+
+此可选层只负责让双方在线时取得联系。进入有序 WebRTC 通道后，客户端仍须重新完成第 1 节的互认。文件连接、文字客户端、社区节点 `relay/1` 和正式世界入会流程无需实现本节。参考实现见 [wire.ts](src/discovery/wire.ts)、[room.ts](src/discovery/room.ts) 与 [finder.ts](src/discovery/finder.ts)。
+
+### 传输与在场证明
+
+- 一次寻找使用一对新的 Nostr 临时密钥，最多持续 600 秒。最多同时使用 3 个玩家选定的 WSS 节点。本机预览只连接同源 `/__skyorigin/nearby`，且服务端核对回环地址、主机及来源。本机服务不落盘、不转发到外部。
+- 使用 [NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md) 临时事件范围内的应用类型 `25943`，每个事件只有一个标签。订阅采用两个过滤器，均设置 `limit=0`，分别匹配本次所有主题 `#t` 和自己的临时公钥 `#p`。收到订阅结束标记后才发在线通告。服务器没有保存义务，也无法保证其不记录元数据或事件。
+- 令 `D` 为 `SkyOrigin/Discovery-1`，`W` 为当前世界，`P` 为发送者的 64 位十六进制临时公钥。编码采用紧凑 JSON、UTF-8。主题 `T` 为 `[D,W,scope,audience]` 的 SHA-256 摘要，使用无填充 Base64url。`local` 的受众是空数组。`friends` 使用按字符串排序的两位成员公钥组成数组，每次最多选 8 位，逐对生成主题。`invite` 使用只含邀请码对应 Nostr 公钥的数组。邀请码是随机生成的 32 字节 Nostr 私钥的 Base64url 表示，独立于游戏账户和临时会话密钥。仅通过可信渠道交给一人。
+- 在场事件标签为 `["t",T]`。主体为 `{op,seq,proof}`。`op` 取 `here` 或 `bye`，`seq` 为本次寻找中递增的正整数。`proof` 是游戏 Ed25519 密钥对 `[D,W,scope,T,P,key,islandId,op,seq,created_at]` 的签名。邀请模式在数组最后追加发送方角色 `host` 或 `guest`，只接受相反角色。`friends` 从已登记成员表取得身份，其余两种模式在主体追加 `key,islandId`。邀请模式再用 [NIP-44 v2](https://github.com/nostr-protocol/nips/blob/master/44.md) 加密主体，会话密钥由邀请码的私钥和 `P` 派生。两种外层事件都由临时密钥签名。
+- 每 28 秒重发在场消息，新发现对方时补发一次。接收端核验事件时间、双方签名、主题、递增序号、账户与岛屿绑定以及本世界成员资格。已过 75 秒或超前 15 秒以上的事件丢弃。离开时尽力发送 `bye`，断线后靠过期清除。已知双方公钥和世界的观察者可能推测老朋友的配对主题，节点还可观察时间、大小、来源地址和临时标识。
+
+### 申请、互认与结束
+
+定向事件标签为 `["p",目标临时公钥]`。只接收已核验且仍在线的发送者。以发送者临时私钥和目标临时公钥派生 NIP-44 v2 会话密钥，加密 `{domain:D,topic:T,op,call,deadline,data}`。`call` 是 16 字节随机数的无填充 Base64url 字符串。`deadline` 固定为申请创建时的 Unix 秒数加 90。所有后续消息绑定同一主题、双方会话、申请编号和期限。
+
+1. `request` 只能弹出申请。`decline` 或 `cancel` 终止本次联系。并发申请保留临时公钥字典序较小一方发出的请求，另一方仍须主动同意。重复申请和重复事件不得触发第二次授权。
+2. `accept` 只接受当前请求的明确同意。`request` 和 `accept` 的 `data` 默认为空，开启跨网时可约定 `stun`。只有两次都声明时才配置 [Cloudflare STUN](https://developers.cloudflare.com/realtime/turn/) 并允许 `srflx` 候选地址。其余路径仅允许 `host`，所有路径都拒绝 `relay` 候选。没有自动转发游戏数据的降级路径。
+3. `offer`、`answer` 的 `data` 为原有签名协商消息。复核方向、世界、成员、公钥、应答收件人及配对票据后才交给 WebRTC。其余控制消息不得携带协商内容。任何节点均不能代替玩家批准登岛。
+4. 邀请配对成功后结束寻找。本机与老友模式可继续寻找其他朋友。停止寻找取消未完成的申请，保留已互认的直连。刷新时不会恢复公共发现或邀请码。封闭云港同时结束发现和直连。

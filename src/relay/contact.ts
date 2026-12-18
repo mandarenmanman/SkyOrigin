@@ -62,7 +62,7 @@ export class Contact {
   start(e: Entry, ids: string[]) {
     const { h } = this.port
     if (!this.port.canUse(e)) throw new Error('请确认中继已启用，入口有效且没有冲突。')
-    if (this.current || h.pending || h.candidate || h.peers.has(e.islandId))
+    if (this.current || h.finder.current || h.pending || h.candidate || h.peers.has(e.islandId))
       throw new Error('已有连接或正在接洽。')
     this.todo = e.relays.filter((n) => ids.includes(n.id))
     if (!this.todo.length) throw new Error('请先选择允许本次使用的节点。')
@@ -111,7 +111,7 @@ export class Contact {
     if (this.seen.has(k.call) || this.seen.size >= 512) return
     this.seen.set(k.call, k.deadline)
     const e = this.port.permit(s, k)
-    if (!e || this.current || h.pending || h.candidate || h.peers.has(k.islandId)) {
+    if (!e || this.current || h.finder.current || h.pending || h.candidate || h.peers.has(k.islandId)) {
       s.send(await reply(h.me, k, 'decline'))
       return
     }
@@ -162,7 +162,7 @@ export class Contact {
     try {
       if (!c.host && c.phase === 'waiting' && r.op === 'accept') {
         c.phase = 'offer'
-        const d = (c.direct = h.create(true))
+        const d = (c.direct = h.create('community'))
         this.note('岛主已同意，准备直连提议')
         const packet = await reply(h.me, k, 'offer', await d.offer())
         if (this.current !== c) return
@@ -174,7 +174,7 @@ export class Contact {
       if (c.host && c.phase === 'accept' && r.op === 'offer') {
         const signal = await readSignal(r.data, h.me)
         if (this.current !== c) return
-        const d = (c.direct = h.create(true))
+        const d = (c.direct = h.create('community'))
         const packet = await reply(h.me, k, 'answer', await d.connect(signal))
         if (this.current !== c) return
         if (!this.port.permit(s, k) || k.deadline <= nowSeconds()) return this.cancel('入口或请求已失效')

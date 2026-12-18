@@ -58,8 +58,10 @@ function home(p: RelayPort): Pane {
         ? row('net:settings', '云港已封闭', '打开云港后才能使用中继。', item('settings'))
         : toggle(
             p.enabled ? 'relay:off' : 'relay:help',
-            p.enabled ? '允许社区信令' : '严格直连',
-            p.enabled ? '关停将撤回分享、取消登记和自动连接。' : '不探测中继。允许后再逐个选择节点。',
+            p.enabled ? '允许社区信令' : '社区信令已关闭',
+            p.enabled
+              ? '关停将撤回分享、取消登记和自动连接。'
+              : '允许后再逐个选择自建节点。好友发现单独开启。',
             item('compass'),
             p.enabled,
           )) +
@@ -225,7 +227,7 @@ export class RelayViews {
           back,
           body:
             '<article><p>节点能看见你的网络地址、世界、账号公钥和联系对象。双方同意后，节点还会转交直连候选地址。</p><p>启用后，已核验的公开入口可以随名片转发。收到的地址不会自动连接。请只选信任的节点。</p></article>' +
-            group(btn(back, '保持严格直连', 'alt'), btn('relay:on', '我了解，启用')),
+            group(btn(back, '暂不启用', 'alt'), btn('relay:on', '我了解，启用')),
         }
       case 'history':
         return {

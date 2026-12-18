@@ -1,5 +1,6 @@
 import { Harbor, type Mode, type Peer } from './harbor'
 import { RelayViews } from '../relay/panes'
+import { findAction, findPane } from '../discovery/panes'
 import { shopAction, shopPane } from '../shop/panes'
 import { jadePane } from '../jade/panes'
 import { talkAction, talkPane } from '../talk/panes'
@@ -53,6 +54,7 @@ export class PortController {
   get knocking() {
     return (
       !!this.harbor.relay?.contact.incoming ||
+      !!this.harbor.finder?.incoming ||
       !!this.harbor.chats?.inbox.size ||
       !!this.harbor.chats?.unread.size ||
       [...this.harbor.peers.values()].some((p) => p.request)
@@ -101,6 +103,13 @@ export class PortController {
       this.scene.dirty = true
     }
     const screen = this.hooks.screen()
+    if (screen === 'find:home') {
+      const y = document.querySelector('.pane')?.scrollTop ?? 0
+      this.hooks.show(screen, findPane(this.harbor, screen))
+      const pane = document.querySelector('.pane')
+      if (pane && !this.harbor.finder.incoming && !message) pane.scrollTop = y
+      return
+    }
     if (screen.startsWith('shop:')) {
       if (['shop:home', 'shop:book', 'shop:watch'].includes(screen) || screen.startsWith('shop:ticket:')) {
         void shopPane(this.harbor, screen)
@@ -249,6 +258,10 @@ export class PortController {
     }
     await this.init()
     const h = this.harbor
+    if (screen.startsWith('find:')) {
+      const next = await findAction(h, screen)
+      return this.hooks.show(next, findPane(h, next))
+    }
     if (screen.startsWith('shop:')) {
       let next = ''
       await h.shop.serialize(async () => {

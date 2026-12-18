@@ -6,13 +6,18 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 
-const old = resolve(process.argv[2] ?? 'dist/SkyOrigin-v0.2.0.zip')
-assert.equal(
+const old = resolve(process.argv[2] ?? 'dist/SkyOrigin-v0.3.0.zip')
+const versions = new Map([
+  ['205524d9fd62b077b88841f61e3ec51853671d400c27f8ed404f8efa2c003723', '0.2.0'],
+  ['149c613a654646059ff05bc051a23950f2c964d5b0b568cd0b943ff9c770695e', '0.3.0'],
+])
+const previous = versions.get(
   createHash('sha256')
     .update(await readFile(old))
     .digest('hex'),
-  '205524d9fd62b077b88841f61e3ec51853671d400c27f8ed404f8efa2c003723',
 )
+assert.ok(previous, 'Unrecognized source archive')
+const current = JSON.parse(await readFile('package.json', 'utf8')).version
 await mkdir('.cache', { recursive: true })
 const home = await mkdtemp(resolve('.cache', 'upgrade-'))
 const index = join(home, 'index.html')
@@ -47,7 +52,7 @@ try {
   const data = () => p.evaluate(() => JSON.parse(localStorage.getItem('skyorigin.home.v1')))
   await go()
   await click('settings')
-  await p.getByText(/v0\.2/).waitFor()
+  await p.getByText(previous === '0.2.0' ? 'v0.2' : 'v' + previous).waitFor()
   await click('close')
   await click('field')
   await click('job:field')
@@ -70,7 +75,7 @@ try {
   await copyFile('dist/index.html', index)
   await go()
   await click('settings')
-  await p.getByText(/v0\.3\.0/).waitFor()
+  await p.getByText('v' + current).waitFor()
   await click('close')
   assert.equal(await key(), original)
   const now = await data()
@@ -98,7 +103,11 @@ try {
   assert.equal(result.duty.seq, 1)
   assert.deepEqual(errors, [])
   console.log(
-    'v0.2.0 → v0.3.0 same-path upgrade keeps the account key, island id, repairs, materials, private page and album. New signed shift settled.',
+    'v' +
+      previous +
+      ' → v' +
+      current +
+      ' same-path upgrade keeps the account key, island id, repairs, materials, private page and album. New signed shift settled.',
   )
 } finally {
   await b.close()
