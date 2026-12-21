@@ -7,7 +7,7 @@ import type { Cache } from './postcards'
 import type { PublicView } from './visit'
 import type { Photo } from '../photos'
 import { worldId } from './protocol'
-import { diagnostics } from './diagnostics'
+import { diagnostics, peerSummary } from './diagnostics'
 const action = (name: string) => 'net:' + name
 const back = action('chart')
 const label = (name: string) => '<h3 class="subtitle">' + name + '</h3>'
@@ -35,13 +35,16 @@ export function exportCode(content: string, kind: string) {
 function chartRow(h: Harbor, id: string) {
   const p = h.peers.get(id)
   const conflict = h.chart.conflicts.has(id)
-  const status =
-    p?.visiting === 'granted'
+  const status = p?.link.trace.path.recovering
+    ? '网络中断 · 等待恢复'
+    : p?.visiting === 'granted'
       ? '可访问 · 只读'
       : p?.visiting === 'waiting'
         ? '等待岛主同意'
         : p
-          ? '可连接 · 身份已核验'
+          ? p.link.relayed
+            ? 'TURN 中转 · 身份已核验'
+            : '可连接 · 身份已核验'
           : '已发现 · 在线状态未知'
   return row(
     'net:peer:' + id,
@@ -67,7 +70,7 @@ export function chartPane(h: Harbor): Pane {
       (active
         ? row(
             'find:home',
-            find.incoming ? '好友申请直连' : '自动发现好友',
+            find.incoming ? (find.current?.turn ? '好友申请连接 · TURN' : '好友申请直连') : '自动发现好友',
             find.current
               ? '查看本次申请'
               : find.room
@@ -98,7 +101,7 @@ export function chartPane(h: Harbor): Pane {
         'net:settings',
         '接待方式 · ' + modes[h.mode],
         h.mode === 'closed'
-          ? '已停止直连'
+          ? '已停止联机'
           : (h.mode === 'open' ? '转发公开名片' : '不发布本岛名片') +
               ' · ' +
               (h.photos ? '允许看图' : '未开放看图'),
@@ -120,7 +123,7 @@ export function chartPane(h: Harbor): Pane {
             h.relay.enabled ? '仅信令 · 选择节点与分享范围' : '社区节点未启用 · 可导入入口',
             item('compass'),
           )) +
-      label('附近岛屿　' + h.peers.size + ' 座直连') +
+      label('附近岛屿　' + peerSummary(h)) +
       ([...known].map((id) => chartRow(h, id)).join('') ||
         hint('航图还是空的。打开「自动发现好友」或手动交换连接文件。')) +
       row(
@@ -141,11 +144,11 @@ export function chartPane(h: Harbor): Pane {
         item('bread'),
       ) +
       row('jade:list', '我的玉牌', '查看我签发和收下的承诺。', item('jade')) +
-      row('net:metrics', '连接诊断', '核对名片收发、直连和信令流量。', item('scroll')) +
+      row('net:metrics', '连接诊断', '查看地址探测、实际路径和消息收发。', item('scroll')) +
       hint(
         h.relay.enabled || find.room
-          ? '中继仅转交协商信息，游戏正文走直连。'
-          : '严格直连 · 不使用公网信令或中继 · 不消耗邀请名额',
+          ? '发现节点只转交协商信息。实际数据路径请看连接诊断。'
+          : '当前未开启好友发现或社区信令。连接不消耗邀请名额。',
       ),
   }
 }
@@ -176,7 +179,7 @@ function settingsPane(h: Harbor): Pane {
       toggle(
         'net:photos',
         '允许看图',
-        '已核验的直连玩家可在登岛前查看公开照片与配文。',
+        '通过身份核验的玩家可在登岛前查看公开照片与配文。',
         item('camera'),
         h.photos,
       ) +
@@ -242,8 +245,8 @@ function peerPane(h: Harbor, id: string): Pane {
       back,
       body:
         row('shop:home', '岛主暂离 · 桂婶看店', '可以凭桂婶的麦穗印领取面包。', item('bread')) +
-        hint('岛主回来后再处理玉牌。请保持直连，或稍后重连。') +
-        btn('net:disconnect:' + id, '断开直连', 'danger'),
+        hint('岛主回来后再处理玉牌。请保持连接，或稍后重连。') +
+        btn('net:disconnect:' + id, p.link.relayed ? '断开连接' : '断开直连', 'danger'),
     }
   const canVisit = p && p.link.features.includes('library') && p.link.features.includes('visit/1')
   return {
@@ -256,7 +259,9 @@ function peerPane(h: Harbor, id: string): Pane {
           ? '同版本名片存在冲突，已暂停转发。'
           : card
             ? '公开名片 · 第 ' + card.rev + ' 版'
-            : '私下直连 · 未广播名片',
+            : p?.link.relayed
+              ? 'TURN 中转 · 未广播名片'
+              : '私下直连 · 未广播名片',
       ) +
       (p?.hosting
         ? row('net:deny:' + id, '结束接待', '对方目前可浏览你的岛与公开书架。', item('island'))
@@ -299,15 +304,25 @@ function peerPane(h: Harbor, id: string): Pane {
         ? row(
             h.chats.dms.has(p.other.key) ? 'talk:dm:' + id : 'talk:invite:' + id,
             '在线私聊',
-            '仅双方直连时可用。',
+            '仅双方在线连接时可用。',
             item('mail'),
           )
         : '') +
       (p
-        ? hint(esc(p.link.target) + '<br>已发 ' + p.link.sent + ' 条 · 已收 ' + p.link.received + ' 条')
+        ? hint(
+            (p.link.trace.path.recovering ? '网络中断 · 等待恢复' : esc(p.link.target)) +
+              (h.finder.armed === id ? ' · 已开启自动重连' : '') +
+              '<br>已发 ' +
+              p.link.sent +
+              ' 条 · 已收 ' +
+              p.link.received +
+              ' 条',
+          )
         : '') +
       hint('公钥　' + short(p?.other.key ?? card!.owner)) +
-      (p ? btn('net:disconnect:' + id, '断开直连', 'danger') : btn('net:chart', '回到航图', 'alt')),
+      (p
+        ? btn('net:disconnect:' + id, p.link.relayed ? '断开连接' : '断开直连', 'danger')
+        : btn('net:chart', '回到航图', 'alt')),
   }
 }
 function photosPane(h: Harbor, id: string, cache?: Cache, selected = ''): Pane {
@@ -645,7 +660,7 @@ export function portPane(
             ? row(
                 'jade:issue:' + r.view.islandId,
                 '给原岛主留牌',
-                '保存在本机，直连原岛主后送达。',
+                '保存在本机，连上原岛主后送达。',
                 item('jade'),
               )
             : ''),

@@ -1018,6 +1018,23 @@ textarea:focus {
   font-weight: bold;
   min-height: 32px;
 }
+.connection-choice:has(option[value='off']:checked) .turn-config,
+.connection-choice:not(:has(option[value='off']:checked)) .relay-option,
+.connection-choice:not(:has(option[value='turn']:checked)) .turn-auto {
+  display: none;
+}
+.turn-config {
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid #b48b4f80;
+  border-radius: 7px;
+  background: #f4e0b657;
+}
+.turn-config small {
+  display: block;
+  color: #614527;
+  line-height: 1.55;
+}
 .relay-option span {
   min-width: 0;
   overflow-wrap: anywhere;

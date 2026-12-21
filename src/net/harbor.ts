@@ -1,4 +1,5 @@
 import { type Island, safeId } from '../state.ts'
+import type { TurnAccess } from './turn.ts'
 import { Direct, readSignal, type Signal } from './direct.ts'
 import {
   Chart,
@@ -224,15 +225,21 @@ export class Harbor {
       if ((item.islandId === m.islandId) !== (item.key === m.key)) return false
     return true
   }
-  create(source: 'file' | 'community' | 'find' = 'file', stun = false) {
+  create(source: 'file' | 'community' | 'find' = 'file', stun = false, turn?: TurnAccess) {
     if (this.mode === 'closed') throw new Error('请先打开云港')
     if (source !== 'community' && this.relay.contact.current) throw new Error('请先结束正在进行的中继联系。')
-    if (source !== 'find' && this.finder.current) throw new Error('请先处理好友的直连申请。')
+    if (source !== 'find' && this.finder.current) throw new Error('请先处理好友的连接申请。')
     if (this.pending) throw new Error('请先完成或取消本次连接')
+    const method = source === 'find' ? (this.finder.room?.scope === 'local' ? 'local' : 'public') : source
+    if (turn && source !== 'find') throw new Error('该入口不使用 TURN。')
+    const probe = method === 'public' && stun && !turn
     const link = new Direct(
       this.me,
       {
-        trace: this.metrics.begin(source === 'file' ? 'file' : 'signal'),
+        trace: this.metrics.begin(source === 'file' ? 'file' : 'signal', method, probe),
+        reconnect: source === 'find' && !!this.finder.room?.reconnect,
+        canResume: (d) => this.finder.canResume(d),
+        change: this.update,
         authenticated: (d) => this.connected(d),
         receive: (d, m) => this.receive(d, m),
         closed: (d, message) => {
@@ -258,7 +265,8 @@ export class Harbor {
           this.update(message)
         },
       },
-      source === 'find' && stun,
+      probe,
+      turn,
     )
     this.pending = link
     return link
@@ -280,10 +288,10 @@ export class Harbor {
       throw error
     })
     if (this.relay.contact.current) throw new Error('请先结束正在进行的中继联系。')
-    if (this.finder.current) throw new Error('请先处理好友的直连申请。')
+    if (this.finder.current) throw new Error('请先处理好友的连接申请。')
     if (this.certified && this.chart.members.get(m.islandId)?.key !== m.key)
       throw new Error('尚无这位岛主的入会记录，请导入最新版世界记录。')
-    if (this.peers.has(m.islandId)) throw new Error('已与这座岛直连')
+    if (this.peers.has(m.islandId)) throw new Error('已与这座岛连接')
     if (m.type === 'answer' && this.pending?.ticket !== m.ticket) throw new Error('没有与这份应答配对的提议')
     if (m.type === 'offer' && this.pending) throw new Error('请先取消本机的连接提议')
     for (const known of this.chart.members.values())
@@ -571,7 +579,7 @@ export class Harbor {
       )
         throw new Error('请先结束私聊、登岛、连接协商和与旧版玩家的直连。')
       if (!this.shop.stall?.open || !this.shop.clients.length)
-        throw new Error('请先开店，并与领印人建立直连。')
+        throw new Error('请先开店，并与领印人建立连接。')
       this.relay.shutdown('岛主暂离')
       this.finder.stop()
     }

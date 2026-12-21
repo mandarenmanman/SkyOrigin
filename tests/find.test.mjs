@@ -162,6 +162,22 @@ test('加密协商须核对目标、在场身份、时限和主题。非协商�
       openPacket(deliver(sk, to, local.topic, { ...packet, ...bad }, now), other, peer, now),
       undefined,
     )
+  for (const mode of ['turn', 'turn-only']) {
+    for (const op of ['request', 'accept']) {
+      const intent = { ...packet, op, data: mode }
+      assert.deepEqual(openPacket(deliver(sk, to, local.topic, intent, now), other, peer, now), intent)
+    }
+    for (const bad of [
+      { op: 'cancel', data: mode },
+      { op: 'request', data: 'turn:injected.invalid' },
+      { op: 'accept', data: JSON.stringify({ mode }) },
+    ]) {
+      assert.equal(
+        openPacket(deliver(sk, to, local.topic, { ...packet, ...bad }, now), other, peer, now),
+        undefined,
+      )
+    }
+  }
   const signal = { ...packet, op: 'answer', data: 'a=candidate: private.local' }
   const out = deliver(sk, to, local.topic, signal, now)
   assert.ok(!out.content.includes('private.local'))
@@ -169,7 +185,7 @@ test('加密协商须核对目标、在场身份、时限和主题。非协商�
   assert.throws(() => deliver(sk, to, local.topic, { ...signal, data: 'x'.repeat(64000) }, now))
 })
 
-test('地址探测仅在同意时接受 srflx，文件、社区中继和本机双开继续拒绝，始终拒绝流量中转', async () => {
+test('地址探测和 TURN 分别授权。文件及普通发现拒绝 relay，仅中转拒绝所有直连候选', async () => {
   async function input(type) {
     const m = {
       protocol: 'SkyOrigin/0.1',
@@ -193,6 +209,13 @@ test('地址探测仅在同意时接受 srflx，文件、社区中继和本机�
   assert.ok(await readSignal(address, b, worldId, true))
   for (const type of ['relay', 'prflx', 'relay typ host', 'hostile'])
     await assert.rejects(readSignal(await input(type), b, worldId, true))
+  const via = await input('relay raddr 0.0.0.0 rport 0')
+  await assert.rejects(readSignal(via, b))
+  for (const mode of ['turn', 'turn-only']) assert.ok(await readSignal(via, b, worldId, false, mode))
+  await assert.rejects(readSignal(address, b, worldId, true, 'turn-only'))
+  await assert.rejects(readSignal(await input('host'), b, worldId, false, 'turn-only'))
+  await assert.rejects(readSignal(await input('relay typ host'), b, worldId, false, 'turn-only'))
+  assert.ok(await readSignal(address, b, worldId, false, 'turn'))
 })
 
 test('受邀世界拒绝陌生身份，同一公钥不得冒领另一岛屿', () => {
@@ -225,8 +248,8 @@ function fake(me, pub, target, stun) {
     metrics: { signal: { requests: 0 } },
     compatible: (p) => p.key === target.key,
     name: () => target.islandId,
-    create(source, useStun) {
-      started.push([source, useStun])
+    create(source, useStun, turn) {
+      started.push(turn ? [source, useStun, turn.mode] : [source, useStun])
       return (h.pending = {
         offer: async () => 'test',
         active: false,
@@ -287,6 +310,35 @@ test('同时发起只保留一份待同意请求，拒绝后重放不弹窗，�
   assert.ok(!y.f.current)
   assert.deepEqual([...x.started, ...y.started], [])
 })
+test('TURN 许可绑定当前申请，强制中转不能降级，控制消息绝不附带配置', async (t) => {
+  const saved = globalThis.window
+  globalThis.window = globalThis
+  t.after(() => {
+    globalThis.window = saved
+  })
+  for (const left of ['turn', 'turn-only', undefined])
+    for (const right of ['turn', 'turn-only', undefined]) {
+      const x = fake(a, 'a', beacon(b, 'b'), false)
+      const server = { username: 'privatetest', credential: 'not-for-peers', urls: ['turn:private.test'] }
+      if (left) x.f.room.turn = { mode: left, server }
+      try {
+        x.f.request('b')
+        const request = x.sent[0]
+        assert.equal(request.data, left ?? '')
+        assert.ok(!JSON.stringify(request).includes('privatetest'))
+        const reply = { ...request, op: 'accept', data: right ?? '' }
+        await x.f.receive(beacon(b, 'b'), reply)
+        if (!!left !== !!right || (left === 'turn-only' && right !== 'turn-only'))
+          assert.deepEqual(x.started, [])
+        else if (left) assert.deepEqual(x.started, [['find', false, right]])
+        else assert.deepEqual(x.started, [['find', false]])
+        assert.ok(!JSON.stringify(x.sent).includes('not-for-peers'))
+      } finally {
+        x.f.stop()
+      }
+    }
+})
+
 test('只有双方明确选中才启用地址探测，拒绝、错配应答和重复许可不会额外建连', async (t) => {
   const previous = globalThis.window
   globalThis.window = globalThis

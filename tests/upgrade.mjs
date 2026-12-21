@@ -6,8 +6,12 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 
-const old = resolve(process.argv[2] ?? 'dist/SkyOrigin-v0.3.0.zip')
+const old = resolve(process.argv[2] ?? 'dist/SkyOrigin-v0.5.0.zip')
 const versions = new Map([
+  ['ef332f7607061fe7ff99960b5f42b5c57360df0cf60ffb6dff2cec591eee797f', '0.5.1'],
+  ['73c6da58bb4e32af4a17fec574362a68c63d98b7bfe8602783c190c9919b6aa6', '0.5.0'],
+  ['f87b6490ae8cb9beb26437d5f2954253fe38ad52f122908d81b02a9ae9613477', '0.4.1'],
+  ['5e509cce19e84aeaf3390e6f3b8a46f972c8056fdcd46d28d4c89452cc1e5b9f', '0.4.0'],
   ['205524d9fd62b077b88841f61e3ec51853671d400c27f8ed404f8efa2c003723', '0.2.0'],
   ['149c613a654646059ff05bc051a23950f2c964d5b0b568cd0b943ff9c770695e', '0.3.0'],
 ])

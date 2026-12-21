@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 export const failures = []
 const browsers = []
 export async function player(name, portrait = false, url = 'dist/index.html', relay) {
-  const preview = /^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)
+  const preview = /^http:\/\/127\.0\.0\.1:\d+\/(?:\?turn=1)?$/.test(url)
   const game = preview || url === 'dist/index.html'
   await mkdir('.cache', { recursive: true })
   const channel = (browsers.length && process.env.SKY_PEER_BROWSER) || process.env.SKY_BROWSER || 'chrome'
@@ -39,7 +39,7 @@ export async function player(name, portrait = false, url = 'dist/index.html', re
     window.RTCPeerConnection = class extends RTC {
       constructor(config) {
         super(config)
-        window.servers.push(config.iceServers)
+        window.servers.push(config.iceServers.map(({ urls }) => ({ urls })))
         window.rtc.push(this)
       }
     }

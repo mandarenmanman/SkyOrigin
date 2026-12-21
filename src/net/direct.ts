@@ -1,5 +1,6 @@
+import { hasRelay, permittedCandidates, rtcConfig, type TurnAccess, type TurnMode } from './turn.ts'
 import { safeId } from '../ids.ts'
-import type { Attempt } from './metrics.ts'
+import { candidateKind, type Attempt } from './metrics.ts'
 import {
   checkHello,
   checkProof,
@@ -36,7 +37,13 @@ export type Signal = Header &
 function fields(m: Omit<Signal, 'signature'>) {
   return [protocol, m.worldId, m.type, m.key, m.islandId, m.ticket, m.to, m.services, m.sdp]
 }
-export async function readSignal(raw: string, me: Member, world = worldId, allowReflexive = false) {
+export async function readSignal(
+  raw: string,
+  me: Member,
+  world = worldId,
+  allowReflexive = false,
+  turn?: TurnMode,
+) {
   const data = parse(raw, 48000)
   if (data.protocol !== protocol) throw new Error('协议版本不兼容')
   if (data.worldId !== world) throw new Error('世界不同，无法直连')
@@ -54,12 +61,7 @@ export async function readSignal(raw: string, me: Member, world = worldId, allow
     !/^m=application /m.test(m.sdp) ||
     /^m=(?!application )/m.test(m.sdp) ||
     !/^a=fingerprint:sha-256 /im.test(m.sdp) ||
-    !/^a=candidate:/m.test(m.sdp) ||
-    m.sdp.split(/\r?\n/).some((line) => {
-      if (!/^a=candidate:/i.test(line)) return false
-      const fields = line.trim().split(/\s+/)
-      return fields[6] !== 'typ' || (fields[7] !== 'host' && !(allowReflexive && fields[7] === 'srflx'))
-    }) ||
+    !permittedCandidates(m.sdp, allowReflexive, turn) ||
     (m.type === 'offer' ? m.to !== '' : m.to !== me.key) ||
     !(await verify(m.key, fields(m), m.signature))
   )
@@ -69,14 +71,66 @@ export async function readSignal(raw: string, me: Member, world = worldId, allow
 }
 type Hooks = {
   trace: Attempt
+  reconnect?: boolean
+  canResume?: (d: Direct) => boolean
+  change?: (message?: string) => void
   authenticated: (d: Direct) => void | Promise<void>
   receive: (d: Direct, m: Data) => void | Promise<void>
   closed: (d: Direct, reason: string) => void
 }
 const failed = '未能直连，请检查双方的网络或防火墙后重试。'
+const hasMapping = (sdp: string) => /^a=candidate:.*\styp srflx\b/m.test(sdp)
+
+// A data-only session can already have a usable mapping while ICE waits on
+// another interface. A descriptor is still signed exactly once, without trickle ICE.
+export function collectAddresses(
+  pc: RTCPeerConnection,
+  probe: boolean,
+  stop: AbortSignal,
+  deadlineMs = 10000,
+  settleMs = 1500,
+  turn?: TurnMode,
+): Promise<{ sdp: string; state: 'partial' | 'complete' }> {
+  return new Promise((resolve, reject) => {
+    let quiet: ReturnType<typeof setTimeout> | undefined
+    const deadline = setTimeout(finish, deadlineMs)
+    const usable = (sdp: string) => (turn ? hasRelay(sdp) : probe && hasMapping(sdp))
+    function finish() {
+      clearTimeout(deadline)
+      clearTimeout(quiet)
+      pc.removeEventListener('icecandidate', check)
+      pc.removeEventListener('icegatheringstatechange', check)
+      stop.removeEventListener('abort', finish)
+      if (stop.aborted || pc.signalingState === 'closed') return reject(new Error('连接已取消'))
+      const sdp = pc.localDescription?.sdp ?? ''
+      const complete = pc.iceGatheringState === 'complete'
+      if (!permittedCandidates(sdp, probe, turn) || (!complete && !usable(sdp)))
+        return reject(new Error(turn ? 'TURN 地址未就绪，请检查服务、配置和有效期。' : failed))
+      resolve({ sdp, state: complete ? 'complete' : 'partial' })
+    }
+    function check() {
+      if (stop.aborted || pc.iceGatheringState === 'complete') return finish()
+      if (!usable(pc.localDescription?.sdp ?? '')) return
+      clearTimeout(quiet)
+      quiet = setTimeout(finish, settleMs)
+    }
+    stop.addEventListener('abort', finish, { once: true })
+    pc.addEventListener('icegatheringstatechange', check)
+    pc.addEventListener('icecandidate', check)
+    check()
+  })
+}
 export class Direct {
+  private gathering = new AbortController()
   readonly trace: Attempt
   private checkingAt = 0
+  private grace = 0
+  private supported: string[]
+  private probe?: { id: string; at: number; timer: number }
+  private lastEcho = -Infinity
+  private peerEnded = false
+  private settleMs = 1500
+  interrupted = false
   private pc: RTCPeerConnection
   private channel?: RTCDataChannel
   private local: Hello
@@ -94,24 +148,83 @@ export class Direct {
   sent = 0
   received = 0
   target = '等待连接'
-  constructor(me: Identity, hooks: Hooks, stun = false) {
-    this.pc = new RTCPeerConnection({ iceServers: stun ? [{ urls: 'stun:stun.cloudflare.com:3478' }] : [] })
+  constructor(me: Identity, hooks: Hooks, stun = false, turn?: TurnAccess) {
     this.trace = hooks.trace
+    this.supported = [...services, 'echo/1', ...(hooks.reconnect ? ['resume/1'] : [])]
+    // A single public URL can yield several relay candidates on different
+    // interfaces. Only the local host's loopback route gets the shorter wait.
+    if (
+      turn?.mode === 'turn-only' &&
+      turn.server.urls.length === 1 &&
+      /^turn:(?:127\.0\.0\.1|\[::1\]|localhost)(?::\d+)?(?:\?transport=udp)?$/i.test(turn.server.urls[0])
+    )
+      this.settleMs = 200
+    this.trace.path.probe = !turn && stun
+    this.trace.path.turn = turn?.mode
+    try {
+      this.pc = new RTCPeerConnection(rtcConfig(stun, turn))
+    } catch {
+      this.trace.stage = 'failed'
+      this.trace.failure = '地址未就绪'
+      this.trace.path.gathering = 'failed'
+      throw new Error(turn ? '无法启动 TURN，请检查浏览器和临时配置。' : '无法启动 WebRTC 连接。')
+    }
     this.me = me
     this.hooks = hooks
     this.local = greet(me)
-    this.pc.onconnectionstatechange = () => {
-      if (this.pc.connectionState === 'failed' || this.pc.connectionState === 'disconnected')
-        this.close(failed)
-    }
-    this.pc.ondatachannel = (e) => this.bind(e.channel)
+    // A working route can coexist with an error from another interface. Keep
+    // only a known allocation error and use it only if gathering fails.
+    if (turn)
+      this.pc.onicecandidateerror = ({ errorCode }) => {
+        if (
+          !this.closed &&
+          this.trace.path.gathering === 'pending' &&
+          (errorCode === 486 || errorCode === 508)
+        )
+          this.trace.path.turnLimit = errorCode
+      }
+    this.pc.onconnectionstatechange = () => this.networkChanged()
+    this.pc.ondatachannel = (e) => this.bind(e.channel, true)
     this.limit(180000, '本次连接已超时，请重新发起连接。')
+  }
+  private networkChanged() {
+    if (this.closed) return
+    const state = this.pc.connectionState
+    if (state === 'failed') return this.lost()
+    if (!this.active) return
+    const path = this.trace.path
+    if (state === 'connected' && path.recovering) {
+      clearTimeout(this.grace)
+      path.recovering = false
+      path.restored++
+      void this.refreshPath()
+      this.hooks.change?.('网络已恢复，继续原来的连接。')
+    } else if (state === 'disconnected' && !path.recovering) {
+      path.recovering = true
+      // A negotiated, still-armed relay-only session can redial promptly.
+      // Keep the longer grace for direct links and anyone who opted out.
+      const redial =
+        path.turn === 'turn-only' && this.features.includes('resume/1') && this.hooks.canResume?.(this)
+      this.grace = window.setTimeout(
+        () => {
+          if (this.pc.connectionState === 'connected') this.networkChanged()
+          else this.lost()
+        },
+        redial ? 5000 : 12000,
+      )
+      this.hooks.change?.('网络暂时中断，正在等待恢复。')
+    }
+  }
+  private lost() {
+    if (this.closed) return
+    this.interrupted = this.active
+    this.close(failed)
   }
   private limit(ms: number, reason: string) {
     clearTimeout(this.timer)
     this.timer = window.setTimeout(() => this.close(reason), ms)
   }
-  private bind(ch: RTCDataChannel) {
+  private bind(ch: RTCDataChannel, incoming = false) {
     if (
       this.channel ||
       ch.label !== 'sky' ||
@@ -124,17 +237,27 @@ export class Direct {
       return
     }
     this.channel = ch
-    ch.onclose = () => this.close('连接已断开')
-    ch.onerror = () => this.close(failed)
-    ch.onopen = () => {
-      if (this.closed) return
+    ch.onclose = () => {
+      if (this.trace.path.recovering || this.pc.connectionState === 'failed') this.lost()
+      else this.close('连接已断开')
+    }
+    ch.onerror = () => this.lost()
+    // An incoming channel can already be open while the creator is still
+    // connecting. Wait for its valid hello before sending anything back.
+    let checking = false
+    const begin = () => {
+      if (this.closed || checking || ch.readyState !== 'open') return
+      checking = true
       this.trace.stage = 'checking'
       this.checkingAt = performance.now()
       this.limit(12000, '未能完成身份核验')
-      this.transmit(this.local)
+      if (!incoming) this.transmit(this.local)
     }
+    ch.onopen = begin
     ch.onmessage = (e) => {
-      if (typeof e.data !== 'string' || e.data.length > 65536 || ++this.queued > 512)
+      if (this.closed) return
+      begin()
+      if (!checking || typeof e.data !== 'string' || e.data.length > 65536 || ++this.queued > 512)
         return this.close('收到不合规消息')
       this.received++
       this.trace.received++
@@ -142,15 +265,34 @@ export class Direct {
       this.queue = this.queue
         .then(async () => {
           this.queued--
-          if (!this.closed) await this.accept(parse(e.data))
+          if (!this.closed) await this.accept(parse(e.data), incoming)
         })
         .catch((err) => this.close(err instanceof Error ? err.message : '连接失败'))
     }
+    begin()
   }
-  private async accept(m: Data) {
+  private async accept(m: Data, incoming = false) {
     const peer = this.other
     if (!peer) throw new Error('尚未确认对方身份')
     if (this.active) {
+      if (this.features.includes('resume/1') && matches(m, 'resume/1', 'op') && m.op === 'bye') {
+        this.peerEnded = true
+        return this.close('对方已结束连接。')
+      }
+      if (m.type === 'echo/1' && this.features.includes('echo/1')) {
+        if (!matches(m, 'echo/1', 'op id') || !sized(m.id, 16)) return
+        const now = performance.now()
+        if (m.op === 'ping' && now - this.lastEcho >= 200) {
+          this.lastEcho = now
+          this.transmit({ ...head('echo/1'), op: 'pong', id: m.id })
+        } else if (m.op === 'pong' && this.probe?.id === m.id) {
+          clearTimeout(this.probe.timer)
+          this.trace.path.roundTrip = Math.max(1, Math.round(now - this.probe.at))
+          this.probe = undefined
+          this.hooks.change?.()
+        }
+        return
+      }
       if (m.type === 'card') this.trace.cardsIn++
       if (m.type === 'hello' || m.type === 'proof') throw new Error('请勿重复发送身份证明')
       if (m.worldId === worldId && m.protocol === protocol) await this.hooks.receive(this, m)
@@ -160,6 +302,7 @@ export class Direct {
     if (m.worldId !== worldId) throw new Error('世界不一致')
     if (!this.remote) {
       if (!checkHello(m, peer) || m.nonce === this.local.nonce) throw new Error('对方身份不匹配')
+      if (incoming && !this.transmit(this.local)) return this.close('无法发送身份问候')
       this.remote = m
       this.transmit(await prove(this.me, this.local, this.remote))
       return
@@ -170,15 +313,47 @@ export class Direct {
     this.trace.stage = 'connected'
     this.trace.handshakeMs = Math.max(1, Math.round(performance.now() - this.checkingAt))
     clearTimeout(this.timer)
-    this.target = 'WebRTC 直连'
+    this.target = this.trace.path.turn === 'turn-only' ? 'TURN 中转' : 'WebRTC 连接'
+    await this.refreshPath()
+    if (!this.closed) await this.hooks.authenticated(this)
+  }
+  measure() {
+    if (!this.active || this.closed || this.probe || !this.features.includes('echo/1')) return
+    const id = nonce()
+    const at = performance.now()
+    if (!this.transmit({ ...head('echo/1'), op: 'ping', id })) return
+    this.trace.path.roundTrip = 0
+    const timer = window.setTimeout(() => {
+      if (this.probe?.id !== id) return
+      this.probe = undefined
+      this.trace.path.roundTrip = -1
+      this.hooks.change?.()
+    }, 10000)
+    this.probe = { id, at, timer }
+  }
+  async refreshPath() {
+    if (this.closed || !this.active) return
     try {
       const stats = await this.pc.getStats()
+      if (this.closed) return
       stats.forEach((v) => {
         if (v.type === 'transport' && v.selectedCandidatePairId) {
           const pair = stats.get(v.selectedCandidatePairId)
           const remote = stats.get(pair?.remoteCandidateId)
+          const local = stats.get(pair?.localCandidateId)
+          this.trace.path.local = candidateKind(local?.candidateType)
+          const proto = local?.relayProtocol
+          this.trace.path.relayProtocol =
+            proto === 'udp' || proto === 'tcp' || proto === 'tls' ? proto : 'unknown'
+          this.trace.path.remote = candidateKind(remote?.candidateType)
           if (remote?.protocol === 'udp' || remote?.protocol === 'tcp') this.trace.transport = remote.protocol
-          if (remote)
+          if (this.relayed)
+            this.target =
+              'TURN 中转' +
+              (this.trace.path.relayProtocol === 'unknown'
+                ? ''
+                : ' · 到服务器 ' + this.trace.path.relayProtocol.toUpperCase())
+          else if (remote)
             this.target = [
               remote.protocol,
               remote.candidateType,
@@ -190,7 +365,14 @@ export class Direct {
     } catch {
       /* Some browsers withhold diagnostic stats. */
     }
-    if (!this.closed) await this.hooks.authenticated(this)
+  }
+  get relayed() {
+    const { local, remote, turn } = this.trace.path
+    return (
+      local === 'relay' ||
+      remote === 'relay' ||
+      (turn === 'turn-only' && local === 'unknown' && remote === 'unknown')
+    )
   }
   private transmit(m: object) {
     if (this.channel?.readyState !== 'open' || this.closed) return false
@@ -207,7 +389,7 @@ export class Direct {
       if ((m as Data).type === 'card') this.trace.cardsOut++
       return true
     } catch {
-      this.close(failed)
+      this.lost()
       return false
     }
   }
@@ -226,18 +408,22 @@ export class Direct {
     await this.pc.setLocalDescription(
       type === 'offer' ? await this.pc.createOffer() : await this.pc.createAnswer(),
     )
-    if (this.pc.iceGatheringState !== 'complete')
-      await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error(failed)), 10000)
-        this.pc.onicegatheringstatechange = () => {
-          if (this.pc.iceGatheringState === 'complete') {
-            clearTimeout(timeout)
-            resolve()
-          }
-        }
-      })
-    const sdp = this.pc.localDescription?.sdp
-    if (!sdp || !/^a=candidate:/m.test(sdp)) throw new Error(failed)
+    const path = this.trace.path
+    const { sdp, state } = await collectAddresses(
+      this.pc,
+      path.probe,
+      this.gathering.signal,
+      10000,
+      this.settleMs,
+      path.turn,
+    ).catch((error) => {
+      path.gathering = 'failed'
+      throw error
+    })
+    path.gathering = state
+    path.turnLimit = undefined
+    path.localMapping = hasMapping(sdp)
+    path.localRelay = hasRelay(sdp)
     if (!this.closed && !this.active) this.trace.stage = 'exchanging'
     const body = {
       ...head(type),
@@ -246,7 +432,7 @@ export class Direct {
       islandId: this.me.islandId,
       ticket: this.ticket,
       to,
-      services,
+      services: this.supported,
       sdp,
     }
     return JSON.stringify({ ...body, signature: await sign(this.me, fields(body)) })
@@ -259,17 +445,20 @@ export class Direct {
     if (this.closed || this.other || (m.type === 'answer' && m.ticket !== this.ticket))
       throw new Error('这份应答不属于当前连接')
     this.other = { key: m.key, islandId: m.islandId }
-    this.features = m.services.filter((x) => services.includes(x))
+    this.features = m.services.filter((x) => this.supported.includes(x))
     await this.pc.setRemoteDescription({ type: m.type, sdp: m.sdp })
+    this.trace.path.remoteMapping = hasMapping(m.sdp)
+    this.trace.path.remoteRelay = hasRelay(m.sdp)
     if (m.type === 'offer') {
       this.ticket = m.ticket
       return this.description('answer', m.key)
     }
-    this.limit(30000, failed)
+    if (!this.closed && !this.active && this.trace.stage !== 'checking') this.limit(30000, failed)
     return ''
   }
   close(reason = '已断开连接') {
     if (this.closed) return
+    if (this.trace.path.turn && reason === failed) reason = '连接中断，请检查中转服务和双方网络。'
     if (!this.active && !reason.includes('取消')) {
       this.trace.failure =
         this.trace.stage === 'checking'
@@ -278,12 +467,47 @@ export class Direct {
             ? '地址未就绪'
             : '通道未建立'
     }
+    // Chromium can report an immediate pc.close() to the other side as
+    // an SCTP error. Flush an authenticated goodbye before closing transport.
+    const goodbye =
+      this.active &&
+      !this.interrupted &&
+      !this.peerEnded &&
+      this.features.includes('resume/1') &&
+      this.channel?.readyState === 'open'
     this.trace.stage = this.active ? 'ended' : reason.includes('取消') ? 'cancelled' : 'failed'
     this.closed = true
+    clearTimeout(this.grace)
+    clearTimeout(this.probe?.timer)
+    this.probe = undefined
+    this.trace.path.recovering = false
+    if (this.trace.path.roundTrip === 0) this.trace.path.roundTrip = undefined
+    this.gathering.abort()
     this.active = false
     clearTimeout(this.timer)
-    this.channel?.close()
-    this.pc.close()
+    if (goodbye && this.channel) {
+      const channel = this.channel
+      const timer = window.setTimeout(() => this.pc.close(), 3000)
+      channel.onclose = () => {
+        clearTimeout(timer)
+        this.pc.close()
+      }
+      channel.onmessage = null
+      try {
+        const raw = JSON.stringify({ ...head('resume/1'), op: 'bye' })
+        channel.send(raw)
+        this.trace.sent++
+        this.sent++
+        this.trace.sentBytes += utf8.encode(raw).length
+        channel.close()
+      } catch {
+        clearTimeout(timer)
+        this.pc.close()
+      }
+    } else {
+      this.channel?.close()
+      this.pc.close()
+    }
     this.hooks.closed(this, reason)
   }
 }

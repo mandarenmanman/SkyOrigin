@@ -1,4 +1,5 @@
 import { generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure'
+import type { TurnAccess } from '../net/turn.ts'
 import type { Harbor } from '../net/harbor.ts'
 import { nowSeconds } from '../relay/entry.ts'
 import { LiveNode } from './transport.ts'
@@ -27,9 +28,11 @@ export class Room {
   readonly scope: Scope
   readonly nodes: LiveNode[]
   readonly peers = new Map<string, Beacon>()
-  readonly until = nowSeconds() + 600
+  readonly until: number
+  readonly reconnect: boolean
   readonly code: string
   readonly stun: boolean
+  turn?: TurnAccess
   private h: Harbor
   private routes: Map<string, Route>
   private topics: Set<string>
@@ -43,11 +46,24 @@ export class Room {
   private timer = 0
   private answers = new Map<string, number>()
   private stopped = false
-  constructor(h: Harbor, routes: Route[], urls: string[], code: string, stun: boolean, hooks: Hooks) {
+  constructor(
+    h: Harbor,
+    routes: Route[],
+    urls: string[],
+    code: string,
+    stun: boolean,
+    hooks: Hooks,
+    turn?: TurnAccess,
+    reconnect = false,
+    until = nowSeconds() + 600,
+  ) {
+    this.until = until
+    this.reconnect = reconnect
     this.h = h
     this.scope = routes[0].scope
     this.code = routes[0].creator ? code : ''
-    this.stun = stun
+    this.turn = turn
+    this.stun = !turn && stun
     this.routes = new Map(routes.map((r) => [r.topic, r]))
     this.topics = new Set(this.routes.keys())
     this.hooks = hooks
@@ -55,9 +71,9 @@ export class Room {
       (url) =>
         new LiveNode(url, h.metrics, {
           enabled: () => this.enabled,
-          ready: () => {
+          ready: (node) => {
             this.hooks.change()
-            this.broadcast()
+            this.broadcast(node)
           },
           change: () => {
             if (!this.stopped) this.hooks.change()
@@ -89,15 +105,18 @@ export class Room {
     for (const n of this.nodes) if (n.publish(e)) ok = true
     return ok
   }
-  private broadcast() {
-    this.heartbeat = nowSeconds() + 28
-    for (const route of this.routes.values()) this.here(route)
+  private broadcast(justOpened?: LiveNode) {
+    // A second subscription must not cause another burst on an already ready node.
+    if (!justOpened || !this.heartbeat) this.heartbeat = nowSeconds() + 28
+    for (const route of this.routes.values()) this.here(route, justOpened)
   }
-  private here(route: Route) {
+  private here(route: Route, justOpened?: LiveNode) {
     if (!this.enabled) return
     void announce(this.h.me, this.secret, route, 'here', ++this.seq, nowSeconds())
       .then((e) => {
-        if (this.enabled) this.publish(e)
+        if (!this.enabled) return
+        if (justOpened) justOpened.publish(e)
+        else this.publish(e)
       })
       .catch(() => {
         if (this.enabled) this.hooks.expired()
@@ -184,6 +203,7 @@ export class Room {
   close() {
     if (this.stopped) return
     this.stopped = true
+    this.turn = undefined
     clearInterval(this.timer)
     for (const t of this.answers.values()) clearTimeout(t)
     this.peers.clear()

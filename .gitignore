@@ -2,5 +2,9 @@ node_modules/
 dist/
 .cache/
 relay/.local/
+turn/.local/
+turn-access*.json
+turn/skyorigin-turn
+turn/skyorigin-turn.exe
 *.log
 .DS_Store

@@ -1,12 +1,8 @@
 import assert from 'node:assert/strict'
-import { createServer } from 'node:https'
-import { once } from 'node:events'
-import { WebSocketServer } from 'ws'
-import { verifyEvent } from 'nostr-tools/pure'
+import { signalNode } from './nostr-fixture.mjs'
 import { fixture } from './relay-fixture.mjs'
 import { player, finish } from './peers.mjs'
 import { createCode } from '../src/discovery/wire.ts'
-import { eventKind } from '../src/discovery/mode.ts'
 
 // Independent local TLS test servers. This test never posts to third-party nodes.
 const f = await fixture()
@@ -14,57 +10,7 @@ const relays = []
 const events = []
 let subscriptions = 0
 async function node() {
-  const server = createServer(f.tls)
-  const wss = new WebSocketServer({ server })
-  const clients = new Map()
-  wss.on('connection', (ws, req) => {
-    ws.on('error', () => ws.terminate())
-    ws.on('close', () => clients.delete(ws))
-    const send = (msg) => ws.send(JSON.stringify(msg))
-    ws.on('message', (bytes) => {
-      const [op, id, t, p] = JSON.parse(bytes.toString())
-      if (op === 'CLOSE') return clients.delete(ws)
-      if (op === 'REQ') {
-        assert.deepEqual(t.kinds, [eventKind])
-        assert.deepEqual(p.kinds, [eventKind])
-        assert.equal(t.limit, 0)
-        assert.equal(p.limit, 0)
-        assert.equal(p['#p'].length, 1)
-        assert.ok(t['#t'].length > 0 && t['#t'].length <= 8)
-        subscriptions++
-        if (req.url === '/reject') return send(['CLOSED', id, 'restricted: disabled'])
-        clients.set(ws, { id, t: t['#t'], p: p['#p'] })
-        send(['EOSE', id])
-        return
-      }
-      assert.equal(op, 'EVENT')
-      const event = id
-      assert.ok(verifyEvent(event))
-      assert.equal(event.kind, eventKind)
-      events.push(event)
-      send(['OK', event.id, true, ''])
-      const [[field, key]] = event.tags
-      for (const [peer, sub] of clients) {
-        if (!sub[field].includes(key)) continue
-        // Inject a corrupted event first, then deliver the same good event twice.
-        for (const e of [{ ...event, sig: '0'.repeat(128) }, event, event])
-          peer.send(JSON.stringify(['EVENT', sub.id, e]))
-      }
-    })
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const url = 'wss://127.0.0.1:' + server.address().port + '/'
-  f.urls.push(url, url + 'reject')
-  const relay = {
-    url,
-    clients,
-    close: async () => {
-      for (const s of wss.clients) s.terminate()
-      wss.close()
-      await new Promise((r) => server.close(r))
-    },
-  }
+  const relay = await signalNode(f, events, () => subscriptions++)
   relays.push(relay)
   return relay
 }
@@ -141,16 +87,42 @@ try {
   await wait(b, '不接受订阅')
   assert.equal(events.length, 0)
   await b.click('find:stop')
+  await start(b, 'new', '', one.url + 'slow')
+  await wait(b, '节点限流')
+  assert.equal(events.length, 0)
+  await b.click('find:stop')
   await start(a, 'new')
   const code = await a.code()
   assert.equal(code.length, 43)
   privateFields.push(code)
-  await wait(a, '收发正常')
+  await a.page.waitForFunction(
+    () => document.querySelector('.pane')?.innerText.split('节点已确认发布').length === 3,
+  )
+  assert.equal(events.length, 2, 'Each ready relay needs only one announcement')
   await start(b, 'join', createCode())
-  await wait(b, '收发正常')
+  await wait(b, '节点已确认发布')
   assert.equal(await action(a, 'ask').count(), 0)
   assert.equal(await action(b, 'ask').count(), 0)
-  await b.click('find:stop')
+  // Closing discovery sends a final announcement even after the user resets counters.
+  for (const op of [
+    'net:chart',
+    'net:metrics',
+    'net:resetMetrics',
+    'net:chart',
+    'find:home',
+    'find:stop',
+    'net:chart',
+    'net:metrics',
+  ])
+    await b.click(op)
+  const afterStop = JSON.parse(
+    decodeURIComponent((await b.$('#diagnostics').getAttribute('href')).split(',')[1]),
+  )
+  assert.equal(afterStop.signal.attempted, 0)
+  assert.ok(afterStop.signal.sent > 0)
+  assert.equal(afterStop.mode, 'opt-in')
+  await b.click('net:chart')
+  await b.click('find:home')
   await start(b, 'join', code)
   await action(a, 'ask').waitFor()
   await action(a, 'ask').click()
@@ -162,6 +134,18 @@ try {
   for (const p of [a, b]) {
     await p.wait('find:public')
     assert.equal(await p.$('#outgoing').count(), 0)
+    await p.click('net:chart')
+    await p.click('net:metrics')
+    await wait(p, '公共中继 · 已互认')
+    await wait(p, '公网地址探测未开启')
+    await wait(p, '建连路径')
+    await p.capture('public-path-' + (p === a ? 'desktop' : 'portrait'))
+    const report = JSON.parse(
+      decodeURIComponent((await p.$('#diagnostics').getAttribute('href')).split(',')[1]),
+    )
+    assert.equal(report.mode, 'opt-in')
+    assert.equal(report.direct[0].route, 'signal')
+    assert.equal(Object.hasOwn(report.direct[0], 'path'), false)
     assert.equal(
       await p.page.evaluate(
         (code) => JSON.stringify({ ...localStorage, ...sessionStorage }).includes(code),
@@ -195,6 +179,14 @@ try {
   )
   await a.click('find:stop')
   await b.click('find:stop')
+  if (process.argv.includes('--turn')) {
+    const { checkTurn } = await import('./turn.mjs')
+    await checkTurn(a, b, one.url, events)
+  }
+  if (process.argv.includes('--nat')) {
+    const { checkMappings } = await import('./nat.mjs')
+    await checkMappings(a, b, one.url)
+  }
   for (const value of privateFields)
     assert.ok(!JSON.stringify(events).includes(value), 'Private value leaked to a relay')
   console.log(
@@ -202,7 +194,7 @@ try {
   )
 } catch (e) {
   for (const p of [a, b])
-    if (p) console.log((await p.text().catch(() => '')).replace(/[\w-]{43}/g, '[redacted]').slice(0, 280))
+    if (p) console.log('WebRTC attempts:', await p.page.evaluate(() => window.rtc.length).catch(() => 0))
   throw e
 } finally {
   try {

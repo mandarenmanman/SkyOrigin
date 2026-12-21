@@ -290,6 +290,12 @@ export class PortController {
     const p = h.peers.get(id)
     const incoming = () => document.querySelector<HTMLTextAreaElement>('#incoming')!.value.trim()
     switch (op) {
+      case 'measure':
+        for (const peer of h.peers.values()) peer.link.measure()
+        return this.show('net:metrics')
+      case 'metrics':
+        await Promise.all([...h.peers.values()].map((peer) => peer.link.refreshPath()))
+        return this.show('net:metrics')
       case 'resetMetrics':
         h.metrics.reset()
         return this.show('net:metrics')

@@ -54,6 +54,17 @@ export async function routeFor(
   return { topic, scope, friend: scope === 'friends' ? other : undefined, secret, creator }
 }
 
+// Only the two just-authenticated browsers have these nonces. Re-open neither
+// the invitation nor the normal friend topic after an unexpected interruption.
+export async function reunionRoute(me: Member, other: Member, binding: [string, string]): Promise<Route> {
+  if (binding.some((n) => !sized(n, 16)) || binding[0] === binding[1]) throw Error('缺少连接凭证')
+  const route = await routeFor(me, 'friends', other)
+  route.topic = await hash(
+    utf8.encode(JSON.stringify([domain, 'resume/1', route.topic, [...binding].sort()])),
+  )
+  return route
+}
+
 function fields(
   r: Route,
   pub: string,
@@ -184,7 +195,11 @@ export function openPacket(e: Event, secret: Uint8Array, sender: Beacon, now: nu
     (m.op === 'request' && m.deadline !== e.created_at + callSeconds) ||
     (m.op === 'offer' || m.op === 'answer'
       ? typeof m.data !== 'string' || !m.data || m.data.length > 48000
-      : m.data !== '' && !((m.op === 'request' || m.op === 'accept') && m.data === 'stun'))
+      : m.data !== '' &&
+        !(
+          (m.op === 'request' || m.op === 'accept') &&
+          (m.data === 'stun' || m.data === 'turn' || m.data === 'turn-only')
+        ))
   )
     return
   return { op: m.op as Packet['op'], call: m.call, deadline: m.deadline, data: m.data as string }

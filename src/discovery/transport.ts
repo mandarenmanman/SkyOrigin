@@ -26,7 +26,7 @@ export function frame(raw: unknown): unknown[] | undefined {
 }
 type Hooks = {
   enabled: () => boolean
-  ready: () => void
+  ready: (node: LiveNode) => void
   change: () => void
   receive: (event: unknown) => void
 }
@@ -66,10 +66,10 @@ export class LiveNode {
     if (!this.ready || !this.send(['EVENT', event])) return false
     this.awaiting.add(event.id)
     if (this.awaiting.size > 64) this.awaiting.delete(this.awaiting.values().next().value!)
-    if (!this.ackTimer && this.status !== '收发正常') {
+    if (!this.ackTimer && this.status !== '节点已确认发布') {
       this.ackTimer = window.setTimeout(() => {
         this.ackTimer = 0
-        if (this.awaiting.size && this.status !== '收发正常') {
+        if (this.awaiting.size && this.status !== '节点已确认发布') {
           this.status = '未确认发布'
           this.hooks.change()
         }
@@ -141,9 +141,14 @@ export class LiveNode {
       if (op === 'AUTH') return fail('要求额外登录')
       if (op === 'NOTICE' || (op === 'CLOSED' && id === this.id)) return fail('不接受订阅')
       if (op === 'OK' && typeof id === 'string' && this.awaiting.delete(id)) {
-        if (data !== true) return fail('拒绝发布，请换节点')
-        if (this.status !== '收发正常') {
-          this.status = '收发正常'
+        if (data !== true) {
+          const reason = msg[3]
+          if (typeof reason === 'string' && /\brate[- ]?limit|\btoo many\b/i.test(reason))
+            return fail('节点限流，请稍后再试')
+          return fail('拒绝发布，请换节点')
+        }
+        if (this.status !== '节点已确认发布') {
+          this.status = '节点已确认发布'
           this.hooks.change()
         }
       }
@@ -153,7 +158,7 @@ export class LiveNode {
         this.status = '已订阅'
         this.ready = true
         metrics.probed++
-        this.hooks.ready()
+        this.hooks.ready(this)
       } else if (op === 'EVENT' && msg.length === 3 && this.ready) this.hooks.receive(data)
     }
   }

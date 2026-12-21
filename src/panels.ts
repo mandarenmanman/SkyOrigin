@@ -193,7 +193,7 @@ export function panel(view: string, s: Island): Pane {
         title: '云港',
         body:
           row('find:home', '自动发现好友', '本机双开，或通过公共中继寻找朋友。', item('compass')) +
-          row('net:chart', '航图 · 好友直连', '查看连接、交换文件或拜访好友。', item('island')) +
+          row('net:chart', '航图 · 好友联机', '查看连接、交换文件或拜访好友。', item('island')) +
           row(
             'world:home',
             activeWorld() ? '本世界 · 六个泊位' : '受邀小世界',
@@ -436,14 +436,14 @@ export function panel(view: string, s: Island): Pane {
           toggle('labels', '地名标记', '隐藏后仍可点击建筑', icon('pin'), s.labels) +
           toggle('motion', '自然动效', '落花、飞鸟与流水', icon('sun'), s.motion) +
           row('fullscreen', '切换全屏', '', icon('fit')) +
-          row('help', '操作说明', '单岛生活与好友直连', icon('help')) +
-          hint('天空之城 · SkyOrigin　v0.4.0　存档保存在当前浏览器。'),
+          row('help', '操作说明', '单岛生活与好友联机', icon('help')) +
+          hint('天空之城 · SkyOrigin　v0.5.2　存档保存在当前浏览器。'),
       }
     case 'help':
       return {
         title: '操作说明',
         back: 'settings',
-        body: '<article><p>轻点建筑、麦田或居民。用鼠标拖动画面，滚轮缩放。触摸屏支持双指缩放。</p><p>从岛名下的红旗开始。点击岛名可更名。手记里有「两只碗」、世界树、离岛安排和云港。</p><p>看面板、切到后台或离岛时，日常生产暂停。提前托付值守，回岛可核对一次收支。自动劳作会在亲手完成第一轮工序后启用。</p><p>在「云港」与可信好友交换文件，或自选中继协助连接。直连后可申请登岛，找桂婶领取面包。只分享公开书页，照片另行授权。回到本岛时结束拜访。</p><p>空格暂停，＋ / － 缩放，数字 0 归位，Esc 返回。</p></article>',
+        body: '<article><p>轻点建筑、麦田或居民。用鼠标拖动画面，滚轮缩放。触摸屏支持双指缩放。</p><p>从岛名下的红旗开始。点击岛名可更名。手记里有「两只碗」、世界树、离岛安排和云港。</p><p>看面板、切到后台或离岛时，日常生产暂停。提前托付值守，回岛可核对一次收支。自动劳作会在亲手完成第一轮工序后启用。</p><p>在「云港」自动发现好友，或与可信好友交换文件。跨网直连受阻时，双方可选用 TURN 中转。连接后可申请登岛，找桂婶领取面包。只分享公开书页，照片另行授权。回到本岛时结束拜访。</p><p>空格暂停，＋ / － 缩放，数字 0 归位，Esc 返回。</p></article>',
       }
     default:
       return { title: '栖云岛', body: btn('close', '回到岛上') }
@@ -541,7 +541,7 @@ export function photoPane(p: Photo, guest: boolean): Pane {
       field('标题', 'title', p.title, 30) +
       field('配文', 'body', p.note, 160, '记下这一刻的心情') +
       group(check('public', '公开展示', p.published), check('cover', '设为封面', p.cover)) +
-      hint('封面会一并公开。打开云港的看图权限后，直连玩家可查看公开照片。') +
+      hint('封面会一并公开。打开云港的看图权限后，已连接的好友可查看公开照片。') +
       '</div></div>' +
       group(
         '<a class="alt" href="' +
