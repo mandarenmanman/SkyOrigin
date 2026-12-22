@@ -10,7 +10,13 @@ import { launchPreview } from '../scripts/turn-preview.mjs'
 
 const modes = ['direct', 'turn']
 const { version } = JSON.parse(await readFile('package.json', 'utf8'))
-const versions = process.argv.includes('--compare') ? [...new Set(['0.7.0', version])] : [version]
+const initial = version + '-initial'
+const versions =
+  process.argv.includes('--initial') || process.argv.includes('--mixed')
+    ? [initial, version]
+    : process.argv.includes('--compare')
+      ? [...new Set(['0.7.0', version])]
+      : [version]
 const trials = Number(process.env.SKY_TRIALS ?? 5)
 const pings = Number(process.env.SKY_PINGS ?? 10)
 assert.ok(
@@ -23,7 +29,7 @@ assert.ok(
 )
 const builds = new Map()
 for (const v of versions) {
-  assert.match(v, /^\d+\.\d+\.\d+$/)
+  assert.match(v, /^\d+\.\d+\.\d+(?:-initial)?$/)
   const file = 'dist/SkyOrigin-v' + v + '.zip'
   const archive = await readFile(file)
   const digest = createHash('sha256').update(archive).digest('hex')
@@ -43,12 +49,14 @@ const select = (p, id) => p.locator('[data-do="' + id + '"]:visible').last()
 const first = (p, id) => p.locator('[data-do^="' + id + '"]:visible').first()
 const click = (p, id) => select(p, id).click()
 async function trial(v, mode) {
-  app = await launchPreview(0, builds.get(v).raw)
+  const other = process.argv.includes('--mixed') ? (v === version ? initial : version) : v
+  app = await launchPreview(0, builds.get(v).raw, other === v ? undefined : builds.get(other).raw)
   const contexts = []
   const faults = []
   const net = mode === 'turn' ? 'find:demo' : 'find:local'
   try {
-    const open = async (browser) => {
+    const frames = []
+    const open = async (browser, build) => {
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } })
       contexts.push(ctx)
       const p = await ctx.newPage()
@@ -60,6 +68,23 @@ async function trial(v, mode) {
       p.on('pageerror', (e) => faults.push(e.name))
       p.on('websocket', (ws) => {
         if (!ws.url().startsWith('ws://127.0.0.1:')) faults.push('nonlocal discovery')
+        ws.on('framesent', ({ payload }) => {
+          const [op, event] = JSON.parse(payload)
+          const size = Buffer.byteLength(payload)
+          const kind =
+            op !== 'EVENT'
+              ? op
+              : event.tags[0][0] === 'p'
+                ? 'directed'
+                : event.content.startsWith('?')
+                  ? 'query'
+                  : event.content.startsWith('!')
+                    ? 'departure'
+                    : event.content.startsWith('~')
+                      ? 'packed'
+                      : 'presence'
+          frames.push([browser === browsers[0] ? 0 : 1, kind, size])
+        })
       })
       await p.addInitScript(() => {
         const Native = RTCPeerConnection
@@ -70,14 +95,18 @@ async function trial(v, mode) {
           }
         }
       })
-      await p.goto(app.url)
+      const response = await p.goto(app.url + (build !== v ? '&peer=1' : ''))
+      assert.equal(
+        await response.headerValue('X-Test-Player-SHA256'),
+        createHash('sha256').update(builds.get(build).raw).digest('hex'),
+      )
       await p.locator('#loading').waitFor({ state: 'detached' })
       for (const id of ['journal', 'dock', 'find:home', net]) await click(p, id)
       return p
     }
-    const a = await open(browsers[0])
+    const a = await open(browsers[0], v)
     await a.getByText('节点已确认发布', { exact: false }).first().waitFor()
-    const b = await open(browsers[1])
+    const b = await open(browsers[1], other)
     await Promise.all([first(a, 'find:ask:').waitFor(), first(b, 'find:ask:').waitFor()])
     await first(a, 'find:ask:').click()
     await first(b, 'find:yes:').waitFor()
@@ -110,6 +139,9 @@ async function trial(v, mode) {
       }),
     )
     const [left, right] = await Promise.all([report(a), report(b)])
+    const signalBytes = left.signal.sentBytes + right.signal.sentBytes
+    const recordedBytes = frames.reduce((sum, f) => sum + f[2], 0)
+    assert.equal(signalBytes, recordedBytes, 'all outgoing signal frames, including departures')
     assert.ok([left, right].every((x) => x.direct[0]?.stage === 'connected'))
     const rtt = await sampleEcho(a, pings, v !== '0.7.0')
     await Promise.all(
@@ -130,6 +162,7 @@ async function trial(v, mode) {
     assert.deepEqual(faults, [])
     return {
       v,
+      other,
       mode,
       connection,
       grant,
@@ -137,7 +170,8 @@ async function trial(v, mode) {
       paths,
       handshakes: [left.direct[0].handshakeMs, right.direct[0].handshakeMs],
       dataBytes: left.direct[0].sentBytes + right.direct[0].sentBytes,
-      signalBytes: left.signal.sentBytes + right.signal.sentBytes,
+      signalBytes,
+      frames,
     }
   } catch (error) {
     for (const ctx of contexts)
@@ -207,7 +241,7 @@ try {
   console.table(summary)
   await mkdir('.cache', { recursive: true })
   await writeFile(
-    '.cache/network-performance.json',
+    process.argv.includes('--mixed') ? '.cache/network-mixed.json' : '.cache/network-performance.json',
     JSON.stringify(
       {
         recordedAt: new Date().toISOString(),

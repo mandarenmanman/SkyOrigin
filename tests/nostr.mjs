@@ -173,15 +173,16 @@ try {
   for (const ws of two.clients.keys()) ws.terminate()
   await pair(b, a)
   assert.ok(
-    events
-      .slice(first)
-      .some(
-        (e) =>
-          e.tags[0][0] === 't' &&
-          /^[a-zA-Z0-9_-]+$/.test(e.content) &&
-          e.content.length > 12000 &&
-          !pubs.has(e.pubkey),
-      ),
+    events.slice(first).some(
+      (e) =>
+        e.tags[0][0] === 't' &&
+        /^~[a-zA-Z0-9_-]+$/.test(e.content) &&
+        // Fresh public-key bundles are binary inside the sealed envelope.
+        // 5,358 + 1,216 + 1,952 bytes, metadata and 40-byte AEAD overhead.
+        Buffer.from(e.content.slice(1), 'base64url').length > 8566 &&
+        Buffer.from(e.content.slice(1), 'base64url').length <= 8650 &&
+        !pubs.has(e.pubkey),
+    ),
   )
   await a.click('find:stop')
   await b.click('find:stop')

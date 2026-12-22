@@ -92,15 +92,16 @@ async function session(a, b, relay, events, trial) {
     // Both browsers receive a real TCP entrance and a UDP entrance that never replies.
     if (trial === 'blocked-udp')
       profile.urls.unshift('turn:127.0.0.1:' + sink.address().port + '?transport=udp')
-    const caller = trial === 'wrong' ? { ...profile, credential: profile.credential + '-wrong' } : profile
+    const firstAllocator =
+      trial === 'wrong' ? { ...profile, credential: profile.credential + '-wrong' } : profile
     const force = trial === 'blocked-direct' ? sink.address().port : trial === 'fallback'
     const auto = !!force || trial === 'direct'
     await Promise.all([
-      setup(a, relay, caller, auto ? 'turn' : 'turn-only', force),
+      setup(a, relay, profile, auto ? 'turn' : 'turn-only', force),
       setup(
         b,
         relay,
-        profile,
+        firstAllocator,
         trial === 'one' ? null : auto || trial === 'mixed' ? 'turn' : 'turn-only',
         force,
       ),
@@ -120,11 +121,17 @@ async function session(a, b, relay, events, trial) {
     for (const p of [a, b]) assert.equal(await p.page.evaluate(() => window.rtc.length), 0)
     await button(b, 'yes').click()
     if (trial === 'wrong') {
-      await wait(a, 'TURN 连接失败', 18000)
+      // In a compact session the accepting peer sends the first offer.
+      await wait(b, 'TURN 连接失败', 18000)
       assert.equal((await svc.stats()).created, 0)
-      assert.equal(await b.page.evaluate(() => window.rtc.length), 0)
-      assert.deepEqual(await a.lines(), [])
-      assert.equal(await a.action('net:peer:' + b.id).count(), 0)
+      assert.equal(await a.page.evaluate(() => window.rtc.length), 0)
+      for (const [p, other] of [
+        [a, b],
+        [b, a],
+      ]) {
+        assert.deepEqual(await p.lines(), [])
+        assert.equal(await p.action('net:peer:' + other.id).count(), 0)
+      }
       console.log('Bad TURN credential: no allocation, no direct downgrade')
       return
     }
@@ -232,19 +239,23 @@ async function checkLimits(a, b, relay, events, limit) {
   for (const p of [a, b]) assert.equal(await p.page.evaluate(() => window.rtc.length), 0)
   await button(b, 'yes').click()
   const hint = limit === 486 ? 'TURN 分配已达限额（486）' : 'TURN 暂无可用的中转地址（508）'
-  await wait(a, hint)
-  assert.equal(await a.page.evaluate(() => window.limitSelected), true)
-  assert.equal(await b.page.evaluate(() => window.rtc.length), 0)
-  await a.click('find:stop')
-  await a.click('net:chart')
-  await a.click('net:metrics')
-  await wait(a, hint)
-  const report = decodeURIComponent(await a.$('#diagnostics').getAttribute('href'))
+  await wait(b, hint)
+  assert.equal(await b.page.evaluate(() => window.limitSelected), true)
+  assert.equal(await a.page.evaluate(() => window.rtc.length), 0)
+  await b.click('find:stop')
+  await b.click('net:chart')
+  await b.click('net:metrics')
+  await wait(b, hint)
+  const report = decodeURIComponent(await b.$('#diagnostics').getAttribute('href'))
   assert.ok(!report.includes('turnLimit'))
   for (const source of [
     report,
     JSON.stringify(events),
-    await a.page.evaluate(() => JSON.stringify([localStorage, sessionStorage, document.body.innerText])),
+    ...(await Promise.all(
+      [a, b].map((p) =>
+        p.page.evaluate(() => JSON.stringify([localStorage, sessionStorage, document.body.innerText])),
+      ),
+    )),
   ])
     for (const value of [profile.username, profile.credential, host])
       assert.ok(!source.includes(value), 'TURN detail leaked')

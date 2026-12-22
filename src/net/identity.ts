@@ -11,6 +11,19 @@ const identityDomain = utf8.encode(signatureSuite + '/member\0')
 const publicLength = 32 + 1952
 export const signatureLength = 1 + publicLength + 64 + 3309
 const format = 1
+
+// A discovery room already holds the verified public keys. Only the wire
+// representation changes. The complete proof still passes through verify().
+export const detachedLength = signatureLength - 1 - publicLength
+export function splitProof(signature: string) {
+  const proof = decode(signature)
+  if (proof.length !== signatureLength || proof[0] !== format) throw Error('签名格式不符')
+  return { issuer: encode(proof.subarray(1, 1 + publicLength)), signatures: proof.subarray(1 + publicLength) }
+}
+export function joinProof(issuer: string, signatures: Uint8Array) {
+  if (!sized(issuer, publicLength) || signatures.length !== detachedLength) throw Error('签名长度不符')
+  return encode(concatBytes(Uint8Array.of(format), decode(issuer), signatures))
+}
 const memberId = (keys: Uint8Array) => encode(sha256(concatBytes(identityDomain, keys)))
 export function signatureOK(value: unknown): value is string {
   return (

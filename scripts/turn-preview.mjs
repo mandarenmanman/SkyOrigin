@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
@@ -7,7 +8,7 @@ import { startTurn } from './turn-process.mjs'
 
 // A separate loopback origin keeps test identities out of normal preview saves.
 // No credential file is ever served. The helper is started only on explicit click.
-export async function launchPreview(port = 4174, playerBytes) {
+export async function launchPreview(port = 4174, playerBytes, peerBytes) {
   let helper
   let closing = false
   async function service() {
@@ -54,11 +55,12 @@ export async function launchPreview(port = 4174, playerBytes) {
       res.end()
       return
     }
-    if (req.url !== '/?turn=1') return fail(404)
-    void (
-      playerBytes ? Promise.resolve(playerBytes) : readFile(new URL('../dist/index.html', import.meta.url))
-    )
+    const alternate = peerBytes && req.url === '/?turn=1&peer=1'
+    if (!alternate && req.url !== '/?turn=1') return fail(404)
+    const bytes = alternate ? peerBytes : playerBytes
+    void (bytes ? Promise.resolve(bytes) : readFile(new URL('../dist/index.html', import.meta.url)))
       .then((data) => {
+        if (bytes) res.setHeader('X-Test-Player-SHA256', createHash('sha256').update(data).digest('hex'))
         res.setHeader('Content-Type', 'text/html; charset=utf-8')
         res.end(data)
       })

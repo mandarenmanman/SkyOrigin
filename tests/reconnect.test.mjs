@@ -294,6 +294,33 @@ test('仅已获双方授权且仍可重拨的纯中转连接使用 5 秒宽限',
     assert.equal(d.interrupted, true)
   }
 })
+test('快速重拨给短抖动留出恢复时间，持续失联不会重复等待完整宽限', (t) => {
+  const { advance } = browser(t)
+  for (const recent of [false, true]) {
+    const { d } = link(() => true)
+    d.features = ['resume/1', 'resume-fast/1']
+    d.trace.path.turn = 'turn-only'
+    d.lastReceivedAt = recent ? performance.now() + 100 : performance.now() - 10000
+    d.pc.change('disconnected')
+    advance(recent ? 4799 : 1199)
+    assert.equal(d.closed, false)
+    d.pc.change('disconnected')
+    advance(1)
+    assert.equal(d.interrupted, true)
+    assert.equal(d.closed, true)
+  }
+  const { d } = link(() => true)
+  d.features = ['resume/1', 'resume-fast/1']
+  d.trace.path.turn = 'turn-only'
+  d.lastReceivedAt = performance.now() - 10000
+  d.pc.change('disconnected')
+  advance(900)
+  d.pc.change('connected')
+  advance(9000)
+  assert.equal(d.trace.path.restored, 1)
+  assert.equal(d.closed, false)
+  d.close()
+})
 test('缩短收集窗口只适用于单个回环 UDP 地址，公网同一 URL 仍可能有多个候选', (t) => {
   browser(t)
   for (const [mode, urls, expected] of [
@@ -337,6 +364,43 @@ test('短断网保留原会话，重复状态不延长宽限期，恢复时取�
   assert.equal(ended.length, 1)
   d.pc.change('failed')
   assert.equal(ended.length, 1)
+})
+test('主动断开先结束游戏会话，允许通道发完退出消息，3 秒后强制关闭底层连接', (t) => {
+  const { advance, timers } = browser(t)
+  for (const notified of [true, false]) {
+    const { d, ended } = link(() => true)
+    const cipherPeer = new Handshake()
+    const secret = cipherPeer.respond(d.handshake.start(), ['leave'])
+    d.handshake.finish(secret, ['leave'])
+    d.features = ['resume/1', 'resume-fast/1']
+    const out = []
+    let closed = 0
+    const channel = (d.channel = {
+      readyState: 'open',
+      send: (frame) => out.push(JSON.parse(cipherPeer.stream.decode(frame))),
+      close() {
+        closed++
+      },
+    })
+    d.close()
+    d.close()
+    assert.equal(d.closed, true)
+    assert.equal(d.active, false)
+    assert.equal(d.interrupted, false)
+    assert.equal(ended.length, 1)
+    assert.equal(closed, 1)
+    assert.deepEqual(out, [{ ...head('resume/1'), op: 'bye' }])
+    advance(1800)
+    assert.notEqual(d.pc.connectionState, 'closed')
+    if (notified) channel.onclose()
+    advance(1199)
+    assert.equal(d.pc.connectionState === 'closed', notified)
+    advance(1)
+    assert.equal(d.pc.connectionState, 'closed')
+    assert.equal(ended.length, 1)
+    assert.equal(timers.size, 0)
+    cipherPeer.close()
+  }
 })
 test('手动断开清除等待计时，晚到的失败不会重拨', (t) => {
   const { advance, timers } = browser(t)
@@ -431,5 +495,107 @@ test('取消重连、授权过期和主动退出不再连接任何节点', async
     const secret = finder.plan?.secret
     finder.stop()
     if (secret) assert.ok(secret.every((x) => x === 0))
+  }
+})
+test('授权中的原路重拨只替换一次尚未发出信令且超时的中转申请', async () => {
+  for (const scenario of [
+    'ok',
+    'twice',
+    'full',
+    'expired',
+    'cancel',
+    'closed',
+    'refused',
+    'new',
+    'late',
+    'other',
+    'direct',
+    'replacement',
+  ]) {
+    const now = Math.floor(Date.now() / 1000)
+    const until = now + (scenario === 'late' ? 10 : 70)
+    const turn = { mode: 'turn-only', expires: scenario === 'expired' ? now - 1 : until }
+    const links = []
+    const h = {
+      me: a,
+      mode: 'quiet',
+      relay: { contact: {} },
+      shop: {},
+      peers: new Map(),
+      compatible: () => true,
+      create() {
+        assert.equal(h.pending, undefined)
+        const link = {
+          trace: { path: { turnLimit: scenario === 'full' ? 486 : undefined } },
+          relayTimedOut: scenario !== 'refused',
+          closed: false,
+          close(reason) {
+            link.closed = true
+            finder.directEnded(link, reason)
+            h.pending = undefined
+            if (scenario === 'replacement') finder.current = undefined
+          },
+        }
+        links.push(link)
+        return (h.pending = link)
+      },
+    }
+    const finder = new Finder(h, () => {})
+    const call = (finder.current = {
+      deadline: until,
+      peer: b,
+      phase: 'gathering',
+      turn: scenario === 'direct' ? undefined : turn,
+    })
+    finder.room = { enabled: true, until }
+    finder.plan = { dialing: scenario !== 'new', peer: scenario === 'other' ? c : b, until }
+    const limits = []
+    const attempt = finder.gather(call, async (link, ms) => {
+      limits.push(ms)
+      if (scenario === 'cancel') finder.current = undefined
+      if (scenario === 'closed') link.closed = true
+      if (links.length === 1 || scenario === 'twice') throw Error('timed out')
+      return 'signed'
+    })
+    if (scenario === 'ok') assert.equal(await attempt, 'signed')
+    else await assert.rejects(attempt)
+    const retried = ['ok', 'twice'].includes(scenario)
+    assert.equal(links.length, retried ? 2 : 1, scenario)
+    assert.equal(limits[0], ['direct', 'new', 'late'].includes(scenario) ? undefined : 6000, scenario)
+    if (retried) {
+      assert.equal(limits[1], undefined)
+      assert.equal(call.direct, links[1])
+      assert.equal(links[0].closed, true)
+      assert.equal(finder.current, call)
+      assert.equal(finder.redialing, true)
+    }
+  }
+})
+test('中转申请只有等待超时可重试，服务拒绝、分配限额和收集结束不重试', async (t) => {
+  browser(t)
+  for (const code of [0, 401, 403, 486, 508, 701, 'complete']) {
+    const d = new Direct(
+      a,
+      { trace: new Metrics().begin('signal', 'public'), authenticated() {}, receive() {}, closed() {} },
+      false,
+      {
+        mode: 'turn-only',
+        server: { urls: ['turn:example.test'], username: 'demo', credential: 'test' },
+      },
+    )
+    Object.assign(d.pc, {
+      createOffer() {
+        return {}
+      },
+      setLocalDescription() {},
+      addEventListener() {},
+      removeEventListener() {},
+      localDescription: { sdp: 'v=0' },
+      iceGatheringState: code === 'complete' ? 'complete' : 'gathering',
+    })
+    if (typeof code === 'number' && code) d.pc.onicecandidateerror({ errorCode: code })
+    await assert.rejects(d.description('offer', '', 1), /TURN/)
+    assert.equal(d.relayTimedOut, code === 0 || code === 701, String(code))
+    d.close()
   }
 })

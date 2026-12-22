@@ -8,6 +8,8 @@ import {
   discoveryKeys,
   announce,
   checkEvent,
+  seek,
+  isSeek,
   deliver,
   openPacket,
   readBeacon,
@@ -47,7 +49,11 @@ export class Room {
   private seq = 0
   private heartbeat = 0
   private timer = 0
-  private answers = new Map<string, number>()
+  private replies = new Map<string, number>()
+  private fullTimer = 0
+  private compact = new Set<string>()
+  private legacy = new Set<string>()
+  private announced = new Set<string>()
   private stopped = false
   constructor(
     h: Harbor,
@@ -121,19 +127,57 @@ export class Room {
   private broadcast(justOpened?: LiveNode) {
     // A second subscription must not cause another burst on an already ready node.
     if (!justOpened || !this.heartbeat) this.heartbeat = nowSeconds() + 28
-    for (const route of this.routes.values()) this.here(route, justOpened)
-  }
-  private here(route: Route, justOpened?: LiveNode, reply = false) {
-    if (!this.enabled) return
-    void announce(this.h.me, this.keys, route, reply ? 'reply' : 'here', ++this.seq, nowSeconds())
-      .then((e) => {
+    for (const route of this.routes.values()) {
+      if (justOpened) justOpened.publish(seek(this.keys, route, nowSeconds()))
+      else if (route.fastReturn && !this.compact.has(route.topic))
+        this.publish(seek(this.keys, route, nowSeconds()))
+      else
+        void this.here(
+          route,
+          false,
+          this.compact.has(route.topic) && !this.legacy.has(route.topic) && route.scope !== 'local',
+        )
+    }
+    // Earlier 0.7.4 builds only understand full announcements. If one was
+    // already waiting when we arrived, our small query will go unanswered.
+    if (justOpened && !this.fullTimer)
+      this.fullTimer = window.setTimeout(() => {
+        this.fullTimer = 0
         if (!this.enabled) return
-        if (justOpened) justOpened.publish(e)
-        else this.publish(e)
-      })
-      .catch(() => {
-        if (this.enabled) this.hooks.expired()
-      })
+        for (const r of this.routes.values()) {
+          if ([...this.peers.values()].some((peer) => peer.topic === r.topic)) continue
+          // A private return route binds both ends of an already negotiated
+          // session. Retransmit just the query if one side lost its first one.
+          if (r.fastReturn) this.publish(seek(this.keys, r, nowSeconds()))
+          else if (!r.creator) void this.here(r)
+        }
+      }, 5500)
+  }
+  private async here(route: Route, reply = false, compact = false) {
+    if (!this.enabled) return
+    try {
+      const e = await announce(
+        this.h.me,
+        this.keys,
+        route,
+        reply ? 'reply' : 'here',
+        ++this.seq,
+        nowSeconds(),
+        compact,
+      )
+      if (this.enabled && this.publish(e)) this.announced.add(route.topic)
+    } catch {
+      if (this.enabled) this.hooks.expired()
+    }
+  }
+  // Coalesce requests per topic. A query can elicit one normal, signed
+  // broadcast. It is never surfaced as a peer or used to approve a call.
+  private async respond(route: Route, reply: boolean, compact: boolean) {
+    const k = route.topic + (compact ? '/packed' : '/full')
+    const now = performance.now()
+    if ((this.replies.get(k) ?? -Infinity) + 400 > now) return
+    this.replies.set(k, now)
+    await this.here(route, reply, compact)
   }
   private drop(pub: string) {
     if (!this.peers.delete(pub)) return
@@ -168,7 +212,12 @@ export class Room {
       return
     }
     const route = this.routes.get(e.tags[0][1])!
-    const peer = await readBeacon(e, route)
+    if (e.content.startsWith('?')) {
+      if (!this.passage && !this.peers.has(e.pubkey) && isSeek(e, route))
+        await this.respond(route, false, true)
+      return
+    }
+    const peer = await readBeacon(e, route, this.peers.get(e.pubkey))
     if (!peer || !this.enabled || !this.h.compatible(peer)) return
     if (
       this.passage &&
@@ -190,20 +239,15 @@ export class Room {
     this.latest.set(peer.pub, { seq: peer.seq, until: now + liveSeconds + 30 })
     if (peer.op === 'bye') return this.drop(peer.pub)
     if (!prev && this.peers.size >= 32) return
+    if (prev?.compact) peer.compact = true
+    if (peer.compact) this.compact.add(route.topic)
+    else this.legacy.add(route.topic)
+    // Publish the signed reply before exposing an actionable peer. This
+    // keeps the first request, including a fast redial, behind our proof.
+    if (!prev && peer.op === 'here') await this.respond(route, true, peer.compact)
+    if (!this.enabled) return
     this.peers.set(peer.pub, peer)
-    if (prev) return
-    // A late subscriber missed our last heartbeat. Answer once, coalescing arrivals.
-    // A signed reply is itself evidence this route has just been announced.
-    // Don't bounce another full pair of delegated public keys back.
-    if (peer.op === 'here' && !this.answers.has(route.topic))
-      this.answers.set(
-        route.topic,
-        window.setTimeout(() => {
-          this.answers.delete(route.topic)
-          this.here(route, undefined, true)
-        }, 180),
-      )
-    this.hooks.change()
+    if (!prev) this.hooks.change()
   }
   send(peer: Beacon, packet: Packet) {
     const now = nowSeconds()
@@ -226,7 +270,8 @@ export class Room {
     this.stopped = true
     this.turn = undefined
     clearInterval(this.timer)
-    for (const t of this.answers.values()) clearTimeout(t)
+    clearTimeout(this.fullTimer)
+    this.replies.clear()
     this.peers.clear()
     const finish = () => {
       for (const n of this.nodes) n.close()
@@ -238,7 +283,9 @@ export class Room {
     const deadline = window.setTimeout(finish, 500)
     void Promise.allSettled(
       [...this.routes.values()].map(async (r) => {
-        this.publish(await announce(this.h.me, this.keys, r, 'bye', ++this.seq, nowSeconds()))
+        if (!this.announced.has(r.topic)) return
+        const packed = this.compact.has(r.topic) && !this.legacy.has(r.topic)
+        this.publish(await announce(this.h.me, this.keys, r, 'bye', ++this.seq, nowSeconds(), packed))
       }),
     ).finally(() => {
       clearTimeout(deadline)

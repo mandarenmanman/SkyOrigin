@@ -127,11 +127,14 @@ export class Direct {
   readonly trace: Attempt
   private checkingAt = 0
   private grace = 0
+  private lastReceivedAt = 0
   private supported: string[]
   private probe?: { id: string; at: number; timer: number }
   private lastEcho = -Infinity
   private peerEnded = false
   private settleMs = 1500
+  private relayRejected = false
+  relayTimedOut = false
   interrupted = false
   private pc: RTCPeerConnection
   private channel?: RTCDataChannel
@@ -154,7 +157,11 @@ export class Direct {
   target = '等待连接'
   constructor(me: Identity, hooks: Hooks, stun = false, turn?: TurnAccess) {
     this.trace = hooks.trace
-    this.supported = [...(hooks.advertised ?? services), 'echo/1', ...(hooks.reconnect ? ['resume/1'] : [])]
+    this.supported = [
+      ...(hooks.advertised ?? services),
+      'echo/1',
+      ...(hooks.reconnect ? ['resume/1', 'resume-fast/1'] : []),
+    ]
     // A single public URL can yield several relay candidates on different
     // interfaces. Only the local host's loopback route gets the shorter wait.
     if (
@@ -180,6 +187,8 @@ export class Direct {
     // only a known allocation error and use it only if gathering fails.
     if (turn)
       this.pc.onicecandidateerror = ({ errorCode }) => {
+        // Never multiply a refused allocation or an authentication error.
+        if (errorCode >= 300 && errorCode < 700) this.relayRejected = true
         if (
           !this.closed &&
           this.trace.path.gathering === 'pending' &&
@@ -209,13 +218,16 @@ export class Direct {
       // Keep the longer grace for direct links and anyone who opted out.
       const redial =
         path.turn === 'turn-only' && this.features.includes('resume/1') && this.hooks.canResume?.(this)
-      this.grace = window.setTimeout(
-        () => {
-          if (this.pc.connectionState === 'connected') this.networkChanged()
-          else this.lost()
-        },
-        redial ? 5000 : 12000,
-      )
+      // The browser has usually already spent several seconds probing ICE.
+      // Do not wait another full five seconds after a sustained interruption.
+      // A recently authenticated frame still protects short, recoverable gaps.
+      const fast = redial && this.features.includes('resume-fast/1')
+      const sinceLast = Math.max(0, performance.now() - this.lastReceivedAt)
+      const hold = fast ? Math.max(1200, 4800 - sinceLast) : redial ? 5000 : 12000
+      this.grace = window.setTimeout(() => {
+        if (this.pc.connectionState === 'connected') this.networkChanged()
+        else this.lost()
+      }, hold)
       this.hooks.change?.('网络暂时中断，正在等待恢复。')
     }
   }
@@ -243,7 +255,15 @@ export class Direct {
     this.channel = ch
     ch.binaryType = 'arraybuffer'
     ch.onclose = () => {
-      if (this.trace.path.recovering || this.pc.connectionState === 'failed') this.lost()
+      if (
+        this.trace.path.recovering ||
+        this.pc.connectionState === 'failed' ||
+        (this.active &&
+          !this.peerEnded &&
+          this.features.includes('resume-fast/1') &&
+          this.hooks.canResume?.(this))
+      )
+        this.lost()
       else this.close('连接已断开')
     }
     ch.onerror = () => this.lost()
@@ -312,6 +332,7 @@ export class Direct {
     const peer = this.other
     if (!peer) throw new Error('尚未确认对方身份')
     if (this.active) {
+      this.lastReceivedAt = performance.now()
       if (this.features.includes('resume/1') && matches(m, 'resume/1', 'op') && m.op === 'bye') {
         this.peerEnded = true
         return this.close('对方已结束连接。')
@@ -352,6 +373,7 @@ export class Direct {
     if (!(await checkProof(m, peer, this.remote, this.local))) throw new Error('本次连接的身份证明无效')
     if (this.closed) return
     this.active = true
+    this.lastReceivedAt = performance.now()
     this.trace.stage = 'connected'
     this.trace.handshakeMs = Math.max(1, Math.round(performance.now() - this.checkingAt))
     clearTimeout(this.timer)
@@ -458,7 +480,7 @@ export class Direct {
       await new Promise((resolve) => setTimeout(resolve, 20))
     return this.active
   }
-  private async description(type: 'offer' | 'answer', to: string) {
+  private async description(type: 'offer' | 'answer', to: string, gatherMs = 10000) {
     await this.pc.setLocalDescription(
       type === 'offer' ? await this.pc.createOffer() : await this.pc.createAnswer(),
     )
@@ -467,11 +489,17 @@ export class Direct {
       this.pc,
       path.probe,
       this.gathering.signal,
-      10000,
+      gatherMs,
       this.settleMs,
       path.turn,
     ).catch((error) => {
       path.gathering = 'failed'
+      this.relayTimedOut =
+        !this.closed &&
+        !this.relayRejected &&
+        path.turn === 'turn-only' &&
+        this.pc.iceGatheringState !== 'complete' &&
+        !hasRelay(this.pc.localDescription?.sdp ?? '')
       throw error
     })
     path.gathering = state
@@ -491,11 +519,11 @@ export class Direct {
     }
     return JSON.stringify({ ...body, signature: await sign(this.me, fields(body)) })
   }
-  async offer() {
+  async offer(gatherMs?: number) {
     this.bind(this.pc.createDataChannel('sky', { ordered: true }))
-    return this.description('offer', '')
+    return this.description('offer', '', gatherMs)
   }
-  async connect(m: Signal) {
+  async connect(m: Signal, gatherMs?: number) {
     if (this.closed || this.other || (m.type === 'answer' && m.ticket !== this.ticket))
       throw new Error('这份应答不属于当前连接')
     this.other = { key: m.key, islandId: m.islandId }
@@ -505,7 +533,7 @@ export class Direct {
     this.trace.path.remoteRelay = hasRelay(m.sdp)
     if (m.type === 'offer') {
       this.ticket = m.ticket
-      return this.description('answer', m.key)
+      return this.description('answer', m.key, gatherMs)
     }
     if (!this.closed && !this.active && this.trace.stage !== 'checking') this.limit(30000, failed)
     return ''

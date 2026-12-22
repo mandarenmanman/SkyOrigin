@@ -1,4 +1,12 @@
-import { signatureOK } from '../net/identity.ts'
+import {
+  packBeacon,
+  unpackBeacon,
+  packDescription,
+  unpackDescription,
+  packDeparture,
+  unpackDeparture,
+} from './compact.ts'
+import { signatureOK, splitProof } from '../net/identity.ts'
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent, type Event } from 'nostr-tools/pure'
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js'
 import {
@@ -10,6 +18,8 @@ import {
   decapsulate,
   sealOnce,
   openOnce,
+  sealBytesOnce,
+  openBytesOnce,
 } from '../net/secure.ts'
 import { safeId } from '../ids.ts'
 import {
@@ -40,6 +50,7 @@ export function discoveryKeys() {
     pub: getPublicKey(secret),
     auth,
     kem,
+    issuer: '',
     verifyKey: encode(auth.publicKey),
     exchange: encode(kem.publicKey),
     destroy() {
@@ -51,10 +62,19 @@ export function discoveryKeys() {
 }
 type Keys = ReturnType<typeof discoveryKeys>
 const hex = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
-export type Route = { topic: string; scope: Scope; friend?: Member; secret?: Uint8Array; creator: boolean }
+export type Route = {
+  topic: string
+  scope: Scope
+  friend?: Member
+  secret?: Uint8Array
+  creator: boolean
+  fastReturn?: boolean
+}
 export type Beacon = Member & {
   exchange: string
   verifyKey: string
+  compact: boolean
+  issuer: string
   op: 'here' | 'reply' | 'bye'
   seq: number
   pub: string
@@ -62,7 +82,8 @@ export type Beacon = Member & {
   until: number
 }
 export type Packet = {
-  op: 'request' | 'decline' | 'accept' | 'offer' | 'answer' | 'cancel'
+  op: 'request' | 'decline' | 'accept' | 'offer' | 'answer' | 'cancel' | 'approved' | 'resume'
+  mode?: string
   call: string
   deadline: number
   data: string
@@ -136,6 +157,35 @@ function fields(
   if (r.scope === 'invite') values.push(r.creator !== received ? 'host' : 'guest')
   return values
 }
+// A small transport hint asks an already subscribed room for a full beacon.
+// It cannot register a peer, accept a call, or initiate address collection.
+export function seek(keys: Keys, r: Route, stamp: number) {
+  const role = r.scope !== 'invite' ? 'pair' : r.creator ? 'host' : 'guest'
+  const body = r.secret ? sealOnce(r.secret, [domain, 'seek/1', r.topic, keys.pub, stamp], role) : role
+  return finalizeEvent(
+    { kind: eventKind, created_at: stamp, tags: [['t', r.topic]], content: '?' + body },
+    keys.secret,
+  )
+}
+export function isSeek(e: Event, r: Route) {
+  if (
+    !e.content.startsWith('?') ||
+    e.content.length > 128 ||
+    e.tags[0][0] !== 't' ||
+    e.tags[0][1] !== r.topic
+  )
+    return false
+  try {
+    const body = e.content.slice(1)
+    const role = r.secret
+      ? openOnce(r.secret, [domain, 'seek/1', r.topic, e.pubkey, e.created_at], body)
+      : body
+    return role === (r.scope !== 'invite' ? 'pair' : r.creator ? 'guest' : 'host')
+  } catch {
+    return false
+  }
+}
+
 export async function announce(
   me: Identity,
   keys: Keys,
@@ -143,16 +193,31 @@ export async function announce(
   op: Beacon['op'],
   seq: number,
   stamp: number,
+  compact = false,
 ) {
   const { secret, pub } = keys
+  if (keys.issuer && keys.issuer !== me.issuer) throw Error('寻找期间身份发生变化')
+  keys.issuer = me.issuer
   // Departure is still dual-signed, but cannot authorize any new messages.
   const exchange = op === 'bye' ? '' : keys.exchange
   const verifyKey = op === 'bye' ? '' : keys.verifyKey
   const proof = await sign(me, fields(r, pub, me, op, seq, stamp, exchange, verifyKey))
+  if (op === 'bye' && compact) {
+    const bytes = packDeparture(proof, seq)
+    const content =
+      '!' +
+      (r.secret ? sealBytesOnce(r.secret, [domain, 'bye/1', r.topic, pub, stamp], bytes) : encode(bytes))
+    return finalizeEvent({ kind: eventKind, content, created_at: stamp, tags: [['t', r.topic]] }, secret)
+  }
   const proofBody = { op, seq, proof, exchange, verifyKey }
   const body = r.friend ? proofBody : { ...proofBody, key: me.key, islandId: me.islandId }
-  const raw = JSON.stringify(body)
-  const content = r.secret ? sealOnce(r.secret, [domain, 'presence', r.topic, pub, stamp], raw) : raw
+  const packed = compact ? packBeacon(body) : undefined
+  const content = packed
+    ? '~' +
+      (r.secret ? sealBytesOnce(r.secret, [domain, 'packed/1', r.topic, pub, stamp], packed) : encode(packed))
+    : r.secret
+      ? sealOnce(r.secret, [domain, 'presence', r.topic, pub, stamp], JSON.stringify(body))
+      : JSON.stringify(body)
   return finalizeEvent({ kind: eventKind, content, created_at: stamp, tags: [['t', r.topic]] }, secret)
 }
 
@@ -199,15 +264,37 @@ export function checkEvent(
   if (verifyEvent(e)) return e
 }
 
-export async function readBeacon(e: Event, r: Route): Promise<Beacon | undefined> {
+export async function readBeacon(e: Event, r: Route, known?: Beacon): Promise<Beacon | undefined> {
   if (e.tags[0][0] !== 't' || e.tags[0][1] !== r.topic) return
+  const compact = e.content.startsWith('~') || e.content.startsWith('!')
   let body
   try {
     if (e.content.length > 18000) return
-    const raw = r.secret
-      ? openOnce(r.secret, [domain, 'presence', r.topic, e.pubkey, e.created_at], e.content)
-      : e.content
-    body = parse(raw, 13000)
+    if (e.content.startsWith('!')) {
+      if (!known?.compact || known.pub !== e.pubkey || known.topic !== r.topic || known.op === 'bye') return
+      const value = e.content.slice(1)
+      const bytes = r.secret
+        ? openBytesOnce(r.secret, [domain, 'bye/1', r.topic, e.pubkey, e.created_at], value)
+        : decode(value)
+      body = {
+        op: 'bye',
+        ...unpackDeparture(bytes, known.issuer),
+        exchange: '',
+        verifyKey: '',
+        ...(r.friend ? {} : { key: known.key, islandId: known.islandId }),
+      }
+    } else if (compact) {
+      const value = e.content.slice(1)
+      const bytes = r.secret
+        ? openBytesOnce(r.secret, [domain, 'packed/1', r.topic, e.pubkey, e.created_at], value)
+        : decode(value)
+      body = unpackBeacon(bytes, !!r.friend)
+    } else {
+      const raw = r.secret
+        ? openOnce(r.secret, [domain, 'presence', r.topic, e.pubkey, e.created_at], e.content)
+        : e.content
+      body = parse(raw, 13000)
+    }
   } catch {
     return
   }
@@ -251,6 +338,8 @@ export async function readBeacon(e: Event, r: Route): Promise<Beacon | undefined
     key,
     islandId,
     pub: e.pubkey,
+    compact,
+    issuer: splitProof(body.proof).issuer,
     exchange: body.exchange,
     verifyKey: body.verifyKey,
     op: body.op,
@@ -277,7 +366,10 @@ export function deliver(keys: Keys, recipient: Beacon, packet: Packet, now: numb
   const { sharedSecret, cipher } = encapsulate(recipient.exchange)
   const aad = directive(topic, keys.pub, pub, now)
   try {
-    const body = sealOnce(sharedSecret, [...aad, cipher], raw)
+    const compressed = recipient.compact && ['offer', 'answer', 'approved', 'resume'].includes(packet.op)
+    const body = compressed
+      ? '~' + sealBytesOnce(sharedSecret, [...aad, cipher, 'sdp/1'], packDescription(raw, keys.issuer))
+      : sealOnce(sharedSecret, [...aad, cipher], raw)
     const proof = encode(
       ml_dsa65.sign(utf8.encode(JSON.stringify([...aad, cipher, body])), keys.auth.secretKey),
     )
@@ -315,7 +407,9 @@ export function openPacket(e: Event, keys: Keys, sender: Beacon, now: number): P
       return
     const shared = decapsulate(cipher, keys.kem.secretKey)
     try {
-      m = parse(openOnce(shared, [...aad, cipher], body), 55000)
+      m = body.startsWith('~')
+        ? unpackDescription(openBytesOnce(shared, [...aad, cipher, 'sdp/1'], body.slice(1)), sender.issuer)
+        : parse(openOnce(shared, [...aad, cipher], body), 55000)
     } finally {
       shared.fill(0)
     }
@@ -323,7 +417,12 @@ export function openPacket(e: Event, keys: Keys, sender: Beacon, now: number): P
     return
   }
   if (
-    !exact(m, 'domain topic op call deadline data') ||
+    !exact(
+      m,
+      m.op === 'approved' || m.op === 'resume'
+        ? 'domain topic op call deadline data mode'
+        : 'domain topic op call deadline data',
+    ) ||
     m.domain !== domain ||
     m.topic !== sender.topic ||
     !sized(m.call, 16) ||
@@ -331,9 +430,13 @@ export function openPacket(e: Event, keys: Keys, sender: Beacon, now: number): P
     m.deadline <= now ||
     m.deadline > e.created_at + callSeconds + 30 ||
     typeof m.op !== 'string' ||
-    !['request', 'decline', 'accept', 'cancel', 'offer', 'answer'].includes(m.op) ||
+    !['request', 'decline', 'accept', 'cancel', 'offer', 'answer', 'approved', 'resume'].includes(m.op) ||
+    ((m.op === 'approved' || m.op === 'resume') &&
+      (!sender.compact ||
+        typeof m.mode !== 'string' ||
+        !['', 'stun', 'turn', 'turn-only'].includes(m.mode))) ||
     (m.op === 'request' && m.deadline !== e.created_at + callSeconds) ||
-    (m.op === 'offer' || m.op === 'answer'
+    (m.op === 'offer' || m.op === 'answer' || m.op === 'approved' || m.op === 'resume'
       ? typeof m.data !== 'string' || !m.data || m.data.length > 48000
       : m.data !== '' &&
         !(
@@ -342,5 +445,11 @@ export function openPacket(e: Event, keys: Keys, sender: Beacon, now: number): P
         ))
   )
     return
-  return { op: m.op as Packet['op'], call: m.call, deadline: m.deadline, data: m.data as string }
+  return {
+    op: m.op as Packet['op'],
+    call: m.call,
+    deadline: m.deadline,
+    data: m.data as string,
+    ...(typeof m.mode === 'string' ? { mode: m.mode } : {}),
+  }
 }

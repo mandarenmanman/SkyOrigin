@@ -242,7 +242,15 @@ export class Finder {
     }
     try {
       checkExpiry(p.turn)
-      this.open([route], p.urls, '', p.stun, p.turn, true, Math.min(p.until, nowSeconds() + 75))
+      this.open(
+        [{ ...route, fastReturn: p.link.features?.includes('resume-fast/1') }],
+        p.urls,
+        '',
+        p.stun,
+        p.turn,
+        true,
+        Math.min(p.until, nowSeconds() + 75),
+      )
     } catch (error) {
       route.secret.fill(0)
       throw error
@@ -306,8 +314,15 @@ export class Finder {
     return c
   }
   private send(c: Call, op: Packet['op'], data = '') {
-    if (op === 'request' || op === 'accept') data = c.turn?.mode ?? (c.stun ? 'stun' : '')
-    return !!this.room?.send(c.peer, { op, call: c.call, deadline: c.deadline, data })
+    const mode = c.turn?.mode ?? (c.stun ? 'stun' : '')
+    if (op === 'request' || op === 'accept') data = mode
+    return !!this.room?.send(c.peer, {
+      op,
+      call: c.call,
+      deadline: c.deadline,
+      data,
+      ...(op === 'approved' || op === 'resume' ? { mode } : {}),
+    })
   }
   private end(c: Call, message: string, notify = false) {
     if (this.current !== c) return
@@ -381,14 +396,26 @@ export class Finder {
       this.room.stun,
       this.room.turn,
     )
+    if (this.redialing && peer.compact) {
+      // Only the elected caller on the previous session's private return
+      // route may omit request/accept. Both parties opted in on that link.
+      if (!this.plan || this.plan.peer.key !== peer.key || this.h.me.key >= peer.key)
+        return this.cancel('重连身份不符。')
+      this.h.metrics.signal.requests++
+      return this.beginOffer(c, 'resume')
+    }
     if (!this.send(c, 'request')) return this.cancel('无法发出申请，请检查连接。')
     this.h.metrics.signal.requests++
     // A fast click can precede the other browser's first verified beacon.
     let retries = 0
-    c.retry = window.setInterval(() => {
-      if (this.current !== c || c.phase !== 'waiting' || ++retries > 2) return clearInterval(c.retry)
-      this.send(c, 'request')
-    }, 3000)
+    c.retry = window.setInterval(
+      () => {
+        if (this.current !== c || c.phase !== 'waiting' || ++retries > (peer.compact ? 1 : 2))
+          return clearInterval(c.retry)
+        this.send(c, 'request')
+      },
+      peer.compact ? 8500 : 3000,
+    )
     this.note(
       this.redialing
         ? '正在重连，等待原来的朋友响应。'
@@ -406,15 +433,94 @@ export class Finder {
     }
     if (c.turn?.expires !== undefined && c.turn.expires <= nowSeconds())
       return this.cancel('TURN 配置已过期，请获取新配置并重新寻找。')
-    if (
-      this.busy ||
-      !this.h.compatible(c.peer) ||
-      this.h.peers.has(c.peer.islandId) ||
-      !this.send(c, 'accept')
-    )
+    if (this.busy || !this.h.compatible(c.peer) || this.h.peers.has(c.peer.islandId))
       return this.cancel('申请已失效，请重新联系。')
+    // Start collecting addresses only AFTER consent. The signed offer also
+    // carries the agreed route, saving a separate encrypted acceptance.
+    if (c.peer.compact && !this.redialing) return this.beginOffer(c, 'approved')
+    if (!this.send(c, 'accept')) return this.cancel('申请已失效，请重新联系。')
     c.phase = 'accepted'
     this.note(c.turn ? '已确认使用 TURN，正在交换连接信息。' : '已同意，正在自动交换连接信息。')
+  }
+  private exchangeFailed(c: Call) {
+    if (this.current !== c) return
+    this.cancel(
+      c.turn
+        ? (turnLimitHint(c.direct?.trace.path.turnLimit) ??
+            'TURN 连接失败，请核对服务地址、传输方式和凭据有效期。')
+        : '无法核对连接信息或建立直连，请重新申请。',
+    )
+  }
+  private beginOffer(c: Call, op: 'approved' | 'resume' | 'offer') {
+    c.phase = 'gathering'
+    void this.offer(c, op).catch(() => this.exchangeFailed(c))
+  }
+  private async gather(c: Call, start: (link: Direct, ms?: number) => Promise<string>) {
+    const plan = this.plan
+    const room = this.room
+    const remaining = () => Math.min(c.deadline, room?.until ?? 0, plan?.until ?? 0) - nowSeconds()
+    const retry = plan?.dialing && c.turn?.mode === 'turn-only' && remaining() > 16
+    const first = (c.direct = this.h.create('find', c.stun, c.turn))
+    try {
+      return await start(first, retry ? 6000 : undefined)
+    } catch (error) {
+      // A receive outage can strand the browser's first TURN transaction.
+      // Replace only an unsigned, timed-out attempt on this same return route.
+      if (
+        !retry ||
+        !first.relayTimedOut ||
+        first.closed ||
+        first.trace.path.turnLimit ||
+        this.h.pending !== first ||
+        c.direct !== first ||
+        c.phase !== 'gathering' ||
+        this.current !== c ||
+        !plan?.dialing ||
+        this.plan !== plan ||
+        plan.peer.key !== c.peer.key ||
+        plan.peer.islandId !== c.peer.islandId ||
+        !room?.enabled ||
+        this.room !== room ||
+        remaining() <= 1
+      )
+        throw error
+      checkExpiry(c.turn)
+      c.direct = undefined
+      first.close('中转地址收集超时，正在重试。')
+      if (
+        this.current !== c ||
+        this.room !== room ||
+        !room.enabled ||
+        this.plan !== plan ||
+        this.busy ||
+        !this.h.compatible(c.peer) ||
+        this.h.peers.has(c.peer.islandId)
+      )
+        throw error
+      const next = (c.direct = this.h.create('find', c.stun, c.turn))
+      this.note('正在重新申请中转地址。')
+      return start(next)
+    }
+  }
+  private async offer(c: Call, op: 'approved' | 'resume' | 'offer') {
+    this.note(
+      op === 'resume'
+        ? '正在为原来的朋友重新建立连接。'
+        : c.turn
+          ? '双方已同意，正在申请 TURN 地址。'
+          : '双方已同意，正在建立直连。',
+    )
+    const offer = await this.gather(c, (link, ms) => link.offer(ms))
+    if (this.current !== c || !this.room?.enabled || c.deadline <= nowSeconds()) return
+    c.phase = 'answer'
+    if (!this.send(c, op, offer)) return this.cancel('发送提议失败。')
+    if (op === 'resume') {
+      // Separate relays can deliver an offer before the signed beacon.
+      // Retry that same call once. Never allocate another TURN address.
+      c.retry = window.setTimeout(() => {
+        if (this.current === c && c.phase === 'answer') this.send(c, op, offer)
+      }, 4000)
+    }
   }
   private async receive(peer: Beacon, msg: Packet) {
     const { op, call, deadline } = msg
@@ -425,6 +531,25 @@ export class Finder {
     const token = peer.pub + '/' + call
     for (const [id, until] of this.seen) if (until <= now) this.seen.delete(id)
     const c = this.current
+    if (op === 'resume') {
+      if (
+        !peer.compact ||
+        !p?.dialing ||
+        c ||
+        this.busy ||
+        this.h.me.key <= peer.key ||
+        this.h.peers.has(peer.islandId) ||
+        this.seen.has(token) ||
+        this.seen.size >= 512 ||
+        msg.mode !== (p.turn?.mode ?? (p.stun ? 'stun' : ''))
+      )
+        return
+      this.seen.set(token, deadline)
+      const accepted = this.install(peer, call, deadline, 'incoming', p.stun, p.turn)
+      accepted.phase = 'gathering'
+      void this.exchange(accepted, { ...msg, op: 'offer' }).catch(() => this.exchangeFailed(accepted))
+      return
+    }
     if (op === 'request') {
       if (this.seen.has(token) || this.seen.size >= 512) return
       this.seen.set(token, deadline)
@@ -471,6 +596,7 @@ export class Finder {
         c.turn ? '对方未接受连接。请确认双方都启用了 TURN 并使用新版游戏。' : '对方正忙或婉拒了申请。',
       )
     if (
+      (op === 'approved' && !p?.dialing && peer.compact && c.phase === 'waiting') ||
       (op === 'accept' && c.phase === 'waiting') ||
       (op === 'offer' && c.phase === 'accepted') ||
       (op === 'answer' && c.phase === 'answer')
@@ -478,34 +604,22 @@ export class Finder {
       c.phase = 'gathering'
       clearInterval(c.retry)
       // ICE collection is asynchronous. Keep processing a remote cancellation meanwhile.
-      void this.exchange(c, msg).catch(() => {
-        if (this.current === c)
-          this.cancel(
-            c.turn
-              ? (turnLimitHint(c.direct?.trace.path.turnLimit) ??
-                  'TURN 连接失败，请核对服务地址、传输方式和凭据有效期。')
-              : '无法核对连接信息或建立直连，请重新申请。',
-          )
-      })
+      void this.exchange(c, msg).catch(() => this.exchangeFailed(c))
     }
   }
   private async exchange(c: Call, msg: Packet) {
     const room = this.room!
     const valid = () => this.current === c && room.enabled && c.deadline > nowSeconds()
-    if (msg.op === 'accept') {
-      if (this.redialing && msg.data !== (c.turn?.mode ?? (c.stun ? 'stun' : '')))
+    if (msg.op === 'accept' || msg.op === 'approved') {
+      const mode = msg.op === 'approved' ? msg.mode : msg.data
+      if (this.redialing && mode !== (c.turn?.mode ?? (c.stun ? 'stun' : '')))
         return this.cancel('重连方式不一致。')
-      if (!!c.turn !== turnChoice(msg.data) || (c.turn?.mode === 'turn-only' && msg.data !== 'turn-only'))
+      if (!!c.turn !== turnChoice(mode) || (c.turn?.mode === 'turn-only' && mode !== 'turn-only'))
         return this.cancel('连接方式不一致，请核对双方的 TURN 选择。')
-      c.turn = compatibleTurn(c.turn, msg.data)
-      c.stun = !c.turn && c.stun && msg.data === 'stun'
-      const d = (c.direct = this.h.create('find', c.stun, c.turn))
-      this.note(c.turn ? '对方已同意，正在申请 TURN 地址。' : '对方已同意，正在建立直连。')
-      const offer = await d.offer()
-      if (!valid()) return
-      c.phase = 'answer'
-      if (!this.send(c, 'offer', offer)) this.cancel('发送提议失败。')
-      return
+      c.turn = compatibleTurn(c.turn, mode)
+      c.stun = !c.turn && c.stun && mode === 'stun'
+      if (msg.op === 'accept') return this.beginOffer(c, 'offer')
+      msg = { ...msg, op: 'offer' }
     }
     const m = await readSignal(msg.data, this.h.me, worldId, c.stun, c.turn?.mode)
     if (!valid()) return
@@ -513,8 +627,7 @@ export class Finder {
     if (m.type !== msg.op || m.key !== c.peer.key || m.islandId !== c.peer.islandId || !this.h.compatible(m))
       return this.cancel('对方身份不符，已停止连接。')
     if (m.type === 'offer') {
-      const d = (c.direct = this.h.create('find', c.stun, c.turn))
-      const answer = await d.connect(m)
+      const answer = await this.gather(c, (link, ms) => link.connect(m, ms))
       if (!valid()) return
       if (!this.send(c, 'answer', answer)) return this.cancel('发送应答失败。')
     } else await c.direct!.connect(m)

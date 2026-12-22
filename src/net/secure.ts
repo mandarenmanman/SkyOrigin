@@ -30,22 +30,28 @@ const zeroIv = new Uint8Array(12)
 // Single-use KEM output per message. For a reused invitation secret, supply
 // an independent fresh 24-byte salt and carry it alongside the ciphertext.
 export function sealOnce(secret: Uint8Array, context: unknown[], plain: string) {
+  return sealBytesOnce(secret, context, utf8.encode(plain))
+}
+export function sealBytesOnce(secret: Uint8Array, context: unknown[], plain: Uint8Array) {
   const salt = crypto.getRandomValues(new Uint8Array(24))
   const associated = label(context)
   const key = kdf(secret, salt, 'one-shot')
   try {
-    return encode(concatBytes(salt, chacha20poly1305(key, zeroIv, associated).encrypt(utf8.encode(plain))))
+    return encode(concatBytes(salt, chacha20poly1305(key, zeroIv, associated).encrypt(plain)))
   } finally {
     key.fill(0)
   }
 }
 export function openOnce(secret: Uint8Array, context: unknown[], cipher: string) {
+  const value = openBytesOnce(secret, context, cipher)
+  return new TextDecoder('utf-8', { fatal: true }).decode(value)
+}
+export function openBytesOnce(secret: Uint8Array, context: unknown[], cipher: string) {
   const data = decode(cipher)
   if (data.length < 40) throw Error('密文不完整')
   const key = kdf(secret, data.subarray(0, 24), 'one-shot')
   try {
-    const value = chacha20poly1305(key, zeroIv, label(context)).decrypt(data.subarray(24))
-    return new TextDecoder('utf-8', { fatal: true }).decode(value)
+    return chacha20poly1305(key, zeroIv, label(context)).decrypt(data.subarray(24))
   } finally {
     key.fill(0)
   }

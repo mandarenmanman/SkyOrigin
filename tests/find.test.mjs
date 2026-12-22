@@ -12,6 +12,8 @@ import {
   readBeacon,
   routeFor,
   checkEvent,
+  seek,
+  isSeek,
   createCode,
   deliver,
   openPacket,
@@ -203,6 +205,88 @@ test('加密协商须核对目标、在场身份、时限和主题。非协商�
   assert.throws(() => deliver(sk, destination, { ...signal, data: 'x'.repeat(64000) }, now))
 })
 
+test('轻量问询只触发公告，邀请码、角色、话题、时间和真实身份分别核验', async () => {
+  const code = createCode()
+  const host = await routeFor(a, 'invite', undefined, code, true)
+  const join = await routeFor(b, 'invite', undefined, code)
+  const hello = seek(sk, host, now)
+  assert.ok(hello.content.length < 100)
+  assert.ok(isSeek(checked(hello, now, join), join))
+  assert.equal(isSeek(hello, host), false)
+  assert.equal(isSeek({ ...hello, created_at: now + 1 }, join), false)
+  assert.equal(isSeek(hello, await routeFor(c, 'invite', undefined, createCode())), false)
+  assert.equal(await readBeacon(hello, join), undefined)
+  assert.ok(!JSON.stringify(hello).includes(a.key))
+  const full = await announce(a, sk, host, 'here', 6, now)
+  const compact = await announce(a, sk, host, 'here', 6, now, true)
+  const peer = await readBeacon(checked(compact, now, join), join)
+  assert.ok(compact.content.length < full.content.length * 0.8)
+  assert.equal(peer.issuer, a.issuer)
+  assert.equal(peer.verifyKey, sk.verifyKey)
+  assert.equal(peer.exchange, sk.exchange)
+  assert.equal(peer.compact, true)
+  for (const field of [a.issuer, a.key, code, sk.exchange, sk.verifyKey])
+    assert.ok(!compact.content.includes(field))
+  const bye = await announce(a, sk, host, 'bye', 7, now, true)
+  assert.ok(bye.content.length < 4700)
+  assert.equal(await readBeacon(bye, join), undefined)
+  assert.equal((await readBeacon(checked(bye, now, join), join, peer)).op, 'bye')
+  for (const bad of [
+    { issuer: b.issuer },
+    { key: b.key },
+    { pub: other.pub },
+    { topic: local.topic },
+    { compact: false },
+  ])
+    assert.equal(await readBeacon(bye, join, { ...peer, ...bad }), undefined)
+  const corrupt = { ...bye, content: bye.content.slice(0, 42) + '!' + bye.content.slice(43) }
+  assert.equal(await readBeacon(corrupt, join, peer), undefined)
+})
+
+test('精简提议和应答还原为逐字节相同的双签名，缓存公钥错配时拒收', async () => {
+  const source = await readBeacon(await announce(a, sk, local, 'here', 1, now, true), local)
+  const target = await readBeacon(await announce(b, other, local, 'reply', 2, now, true), local)
+  for (const op of ['approved', 'resume', 'offer', 'answer']) {
+    const type = op === 'answer' ? 'answer' : 'offer'
+    const m = {
+      protocol: 'SkyOrigin/0.2',
+      worldId,
+      type,
+      key: a.key,
+      islandId: a.islandId,
+      ticket: nonce(),
+      to: type === 'offer' ? '' : b.key,
+      services: ['resume/1', 'resume-fast/1'],
+      sdp: 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 22\r\na=candidate:1 1 udp 1 192.0.2.1 1234 typ relay\r\n',
+    }
+    m.signature = await sign(a, Object.values(m))
+    const packet = {
+      op,
+      call: nonce(),
+      deadline: now + callSeconds,
+      data: JSON.stringify(m),
+      ...(['approved', 'resume'].includes(op) ? { mode: 'turn-only' } : {}),
+    }
+    const event = deliver(sk, target, packet, now)
+    const fallback = deliver(sk, { ...target, compact: false }, packet, now)
+    assert.ok(fallback.content.length - event.content.length > 4800)
+    assert.ok(!event.content.includes(a.issuer))
+    assert.deepEqual(openPacket(event, other, source, now), packet)
+    assert.deepEqual(
+      await readSignal(openPacket(event, other, source, now).data, b, worldId, false, 'turn-only'),
+      m,
+    )
+    const wrong = openPacket(event, other, { ...source, issuer: c.issuer }, now)
+    await assert.rejects(readSignal(wrong.data, b, worldId, false, 'turn-only'))
+    for (const change of [{ mode: 'etc' }, { mode: 'turn:example.invalid' }])
+      assert.equal(
+        openPacket(deliver(sk, target, { ...packet, ...change }, now), other, source, now),
+        undefined,
+      )
+    assert.throws(() => deliver({ ...sk, issuer: c.issuer }, target, packet, now))
+  }
+})
+
 test('地址探测和 TURN 分别授权。文件及普通发现拒绝 relay，仅中转拒绝所有直连候选', async () => {
   async function input(type) {
     const m = {
@@ -298,6 +382,41 @@ const beacon = (m, pub) => ({
   topic: local.topic,
   until: nowSeconds() + liveSeconds,
 })
+test('精简协商仍需当前申请和明确同意，主动退出、过期及非原会话不能借用重拨', async (t) => {
+  const old = globalThis.window
+  globalThis.window = globalThis
+  const peer = { ...beacon(b, 'bb'), compact: true }
+  const x = fake(a, 'aa', peer, false)
+  t.after(() => {
+    x.f.stop()
+    globalThis.window = old
+  })
+  const request = { op: 'request', call: nonce(), deadline: nowSeconds() + 80, data: '' }
+  const resume = { ...request, op: 'resume', data: 'invalid', mode: '' }
+  const approved = { ...resume, op: 'approved' }
+  await x.f.receive(peer, resume)
+  await x.f.receive(peer, approved)
+  assert.equal(x.f.current, undefined)
+  await x.f.receive(peer, request)
+  await x.f.receive(peer, approved)
+  await x.f.receive(peer, resume)
+  assert.equal(x.f.current.phase, 'incoming')
+  assert.equal(x.started.length, 0)
+  x.f.decide(false, request.call)
+  await x.f.receive(peer, resume)
+  assert.equal(x.started.length, 0)
+  await x.f.receive(peer, { ...request, call: nonce() })
+  x.f.decide(true, x.f.current.call)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(x.started.length, 1)
+  assert.equal(x.sent.at(-1).op, 'approved')
+  assert.equal(x.sent.at(-1).mode, '')
+  assert.equal(x.sent.at(-1).data, 'test')
+  x.f.cancel()
+  await x.f.receive(peer, resume)
+  assert.equal(x.started.length, 1)
+})
+
 test('同时发起只保留一份待同意请求，拒绝后重放不弹窗，过期和已取消申请不触发地址收集', async (t) => {
   const previous = globalThis.window
   globalThis.window = globalThis

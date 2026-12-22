@@ -21,7 +21,12 @@ export async function sampleEcho(p, count, secure = true) {
     await btn.evaluate((el) => el.click())
     const result = await p.waitForFunction(
       ({ sent, received }) => {
-        const m = document.querySelector('.pane')?.innerText.match(/消息往返 · (\d+) ms/)
+        // History includes the previous connection's last RTT. Only the
+        // newest connected attempt can prove that a fresh echo arrived.
+        const attempt = [...document.querySelectorAll('.pane article')].find((row) =>
+          row.querySelector('b')?.textContent?.includes('已互认'),
+        )
+        const m = attempt?.innerText.match(/消息往返 · (\d+) ms/)
         const href = document.querySelector('#diagnostics')?.getAttribute('href')
         if (!m || !href) return false
         const current = JSON.parse(decodeURIComponent(href.split(',')[1])).direct[0]

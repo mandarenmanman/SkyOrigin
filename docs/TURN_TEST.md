@@ -1,5 +1,9 @@
 # TURN 中转联机实测
 
+**2026-12-22 · SkyOrigin v0.7.4**　[新版连接与断线测试](NETWORK_074.md) · [完整样本](network-optimization-0.7.4.json)
+
+以下保留旧版测量记录。请按版本与测试条件分别解读。
+
 **2026-12-21 · SkyOrigin v0.5.2**　[启动服务](../turn/README.md) · [排查联机问题](PLAYTEST.md#friends) · [原版直连测试](CROSS_NETWORK.md) · [协议](../PROTOCOL.md#find)
 
 <a id="rstream"></a>

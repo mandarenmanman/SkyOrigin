@@ -8,7 +8,7 @@
 
 ## 试玩栖云岛
 
-**v0.7.4 后量子联机**　[安全迁移与联机性能](docs/POST_QUANTUM.md) ·　[云港上手与实测](docs/HARBOR.md) · [开局说明](public/START_HERE.txt) · [多人试玩步骤](docs/PLAYTEST.md) · [过往中转实测](docs/TURN_TEST.md) · [自建 TURN 服务](turn/README.md) · [过往直连实测](docs/CROSS_NETWORK.md) · [自建信令节点](relay/README.md) · [实现与验证范围](docs/IMPLEMENTATION.md)
+**v0.7.4 后量子联机**　[信令优化与断线实测](docs/NETWORK_074.md) · [安全迁移](docs/POST_QUANTUM.md) · [云港上手与实测](docs/HARBOR.md) · [开局说明](public/START_HERE.txt) · [多人试玩步骤](docs/PLAYTEST.md) · [中转实测](docs/TURN_TEST.md) · [自建 TURN 服务](turn/README.md) · [过往直连实测](docs/CROSS_NETWORK.md) · [自建信令节点](relay/README.md) · [实现与验证范围](docs/IMPLEMENTATION.md)
 
 ![栖云岛单岛试玩画面](docs/qiyun-preview.jpg)
 
@@ -63,9 +63,9 @@
 
 **本机验证中转**　已有开发环境时，依次运行 `npm run build`、`npm run turn:build`、`npm run preview:turn`。Chrome 和 Edge 各开[本机联测页](http://127.0.0.1:4174/?turn=1)，都选“手记 → 云港 → 自动发现好友 → 本机 TURN 联测”。申请并同意连接后确认“已连接 · TURN 中转”，再申请登岛。此入口不需手填配置，存档与 4173 分开。
 
-**免费 TURN 试玩**　从 v0.5.2 起可直接粘贴 rstream 一小时配置，默认只申请其中的 UDP 地址。Windows 与腾讯云上海的[双端完整游戏实测](docs/TURN_TEST.md#rstream)中，v0.5.2 的两轮 UDP 往返中位数分别为 302 和 131 毫秒。短时双向断流约 3 秒后保留原连接。双向断流约 13.8 秒后触发分配限额，重连失败。单向断流约 13.8 秒后，从中断开始算 21.440 秒完成重新验签，恢复后中位数为 135 毫秒。旧登岛权限失效，重新批准后反向互访通过。见[操作与排障](docs/PLAYTEST.md#friends)。
+**免费 TURN 试玩**　把 [rstream 的一小时临时配置](https://rstream.io/tools/turn-server) 粘贴到本机游戏，默认只申请其中的 UDP 地址。两端都选“仅用 TURN 中转”和“本次断线自动重连”。在 [0.7.4 两轮跨网实测](docs/NETWORK_074.md)中，首次配对信令比原版少 42.7%。约 3 秒双向断流后仍使用原通道。约 13.8 秒单向断流后，恢复收包到双方重新核验分别用了 6.29 秒和 9.81 秒。48 次正常消息往返的 P50 为 294 毫秒，最长 1,128 毫秒。第二轮手动断开后未能在 1.8 秒内确认两端均已关闭。临时服务有分配限额。另见[历史测试](docs/TURN_TEST.md#rstream)与[操作和排障](docs/PLAYTEST.md#friends)。
 
-在“航图 → 连接诊断”查看实际路径。在[两个不能直连的虚拟子网](docs/TURN_TEST.md#isolated)中，游戏自动选中 TURN，完成登岛和返回。Windows 与同机 Linux 也已双向发起并通过中转。[Windows Edge 与腾讯云 Linux Chromium](docs/TURN_TEST.md#full-game)使用相同完整游戏包和不同公网出口，已通过自动化邀请、拒绝与批准登岛、断线重连和反向访问。房主用本机配置后，5 次测量的往返中位数从 1,729 降至 1,023 毫秒，本次断线恢复用时 24.450 秒。公网入口和云函数已清理。家庭宽带与手机蜂窝网络的真人试玩仍待验收。详见[中转记录](docs/TURN_TEST.md)、[原直连记录](docs/CROSS_NETWORK.md)及[故障排查](docs/PLAYTEST.md#friends)。
+在“航图 → 连接诊断”查看实际路径。早期版本在[两个不能直连的虚拟子网](docs/TURN_TEST.md#isolated)中，游戏自动选中 TURN，完成登岛和返回。Windows 与同机 Linux 也已双向发起并通过中转。[Windows Edge 与腾讯云 Linux Chromium](docs/TURN_TEST.md#full-game)使用相同完整游戏包和不同公网出口，已通过自动化邀请、拒绝与批准登岛、断线重连和反向访问。房主用本机配置后，5 次测量的往返中位数从 1,729 降至 1,023 毫秒，本次断线恢复用时 24.450 秒。公网入口和云函数已清理。家庭宽带与手机蜂窝网络的真人试玩仍待验收。详见[中转记录](docs/TURN_TEST.md)、[原直连记录](docs/CROSS_NETWORK.md)及[故障排查](docs/PLAYTEST.md#friends)。
 
 ### 手动连接和互访
 
@@ -105,8 +105,8 @@ npm run dev
 - `npm run build` 检查类型并生成包含代码和美术资源的单文件离线包。另附独立文字客户端和开局说明。
 - `npm run package` 重新构建，在 `dist/` 生成玩家包 `SkyOrigin-v0.7.4.zip`、节点包 `SkyOrigin-Relay-v0.7.4.zip` 及各自的 SHA-256 文件。Windows 使用系统自带的 tar.exe，其他平台需要 zip 命令。
 - `npm run test:release` 解压检查文件与校验值，用临时证书验证独立节点。需要 OpenSSL 和 tar.exe 或 unzip。保留原始 v0.7.0 玩家包时，`npm run test:upgrade` 验证同一路径上新旧身份、存档、私藏和照片隔离，重开旧版仍能读取旧岛。
-- `npm run test:performance` 用两个独立浏览器在本机测直连和强制 TURN 的建连、互认、往返与登岛。先准备玩家包和本机 TURN 程序，保留 0.7.0 原包时可追加 `-- --compare` 交替测试。详见[测量步骤和结果](docs/POST_QUANTUM.md)。
-- `npm run turn:package` 需要 Go 1.24 或更高版本，单独构建 Windows 和 Linux x64 中转包及校验文件。`npm run test:turn` 验证授权、直连选择、中转和登岛。`npm run test:reconnect` 在两端访岛中途切断访客的中转连接，检查重新互认、旧许可失效与主动断开。`npm run test:turn-release` 校验两个服务包并启动本平台的 x64 程序。`npm run test:turn-isolated` 在 Linux 或 WSL 2 的三个隔离网络里验证直连失败与自动中转。复测见[测试步骤](docs/TURN_TEST.md#run)。
+- `npm run test:performance` 用两个独立浏览器在本机测直连和强制 TURN 的建连、互认、往返与登岛。先准备玩家包和本机 TURN 程序，保留 0.7.0 原包时可追加 `-- --compare` 交替测试。保留原版 0.7.4 时，使用 `-- --initial` 比较同版优化前后，`-- --mixed` 检查两份玩家包互联。详见[测量步骤和结果](docs/NETWORK_074.md)。
+- `npm run turn:package` 需要 Go 1.24 或更高版本，单独构建 Windows 和 Linux x64 中转包及校验文件。`npm run test:turn` 验证授权、直连选择、中转和登岛。`npm run test:reconnect` 在两端访岛中途切断访客的中转连接，检查重新互认、断线中付款仅结算一次、旧许可失效与主动断开。`npm run test:reconnect -- --current --udp-loss` 使用本机中转再测约 3 秒双向断流和 13.8 秒接收中断。`npm run test:turn-release` 校验两个服务包并启动本平台的 x64 程序。`npm run test:turn-isolated` 在 Linux 或 WSL 2 的三个隔离网络里验证直连失败与自动中转。复测见[测试步骤](docs/TURN_TEST.md#run)。
 - `npm test` 验证岛屿状态、生产、建造、阅读、签名、见证、聊天、凭证及离岛演练。
 - `npm run test:browser` 在构建后用本机 Chrome 打开离线包，验证玩家操作和存档。设置环境变量 `SKY_BROWSER=msedge` 可改用 Edge。测试使用独立浏览器配置，截图写入 `.cache/`。
 - `npm run test:ui` 用桌面和手机竖屏尺寸在离线包中打开各个界面，检查按钮、弹窗边界、图集和取消删除后的内容，截图写入 `.cache/ui-*.jpg`。
