@@ -1,5 +1,8 @@
 import './style.css'
 import './panels.css'
+import './port/port.css'
+import { checkPublic } from './port/content'
+import { reader } from './port/reading'
 import { IslandAudio } from './audio'
 import { renderWindow } from './windows'
 import { drawDecor, type Decor } from './decor'
@@ -71,6 +74,7 @@ const port = new PortController(s, scene, {
   pins: updatePins,
   save,
 })
+reader(port.harbor.logbook)
 const steward = new Steward(s, port.harbor, save)
 const desk = new Desk(
   port.harbor,
@@ -233,6 +237,7 @@ function updatePins() {
   scene.camera()
 }
 function present(p: Pane, view = screen) {
+  port.atlas.clear()
   renderWindow(modal, p, view)
   modal.querySelectorAll<HTMLCanvasElement>('canvas[data-art]').forEach((el) => {
     drawDecor(el.getContext('2d')!, el.dataset.art as Decor, 140, 207, 1.7, 0)
@@ -268,7 +273,11 @@ function close() {
     return
   }
   screen = ''
+  port.atlas.clear()
+  port.harbor.logbook.glance.clear()
   modal.close()
+  // A closed dialog keeps its DOM, including any withdrawn books and decoded postcards.
+  modal.replaceChildren()
 }
 modal.addEventListener('cancel', (e) => {
   e.preventDefault()
@@ -421,6 +430,16 @@ async function act(id: string) {
         warn(err instanceof Error ? err.message : '世界记录不可用')
       }
       return
+    case 'dock':
+      try {
+        await port.act('dock')
+      } catch {
+        open('dock')
+      }
+      return
+    case 'port':
+    case 'trade':
+    case 'atlas':
     case 'jade':
     case 'shop':
     case 'find':
@@ -543,6 +562,11 @@ async function act(id: string) {
     case 'rename': {
       const name = value('islandName')
       if (!name) return warn('请给岛屿取一个名字。')
+      try {
+        checkPublic(name, '岛名', 32)
+      } catch (e) {
+        return warn((e as Error).message)
+      }
       s.name = name
       canvas.setAttribute('aria-label', name + ' · 轻点建筑与居民互动')
       finish('欢迎回到' + name)
@@ -855,6 +879,11 @@ async function start() {
       problem = '无法核对世界记录，已回到练习岛。'
     }
   canvas.setAttribute('aria-label', s.name + ' · 轻点建筑与居民互动')
+  if (storageOK && s.notes.some((n) => n.source))
+    await port.restoreReading().catch(() => {
+      port.harbor.logbook.unavailable = true
+      problem = '内容防护未能载入，已暂时隐藏外来收藏。'
+    })
   bar.innerHTML = hud(s)
   await scene.load()
   ready = true
@@ -883,7 +912,8 @@ async function start() {
   setTimeout(() => $('#loading').remove(), 550)
   if (!storageOK) toast('存档不可用，本次为临时游玩。')
   else if (problem) toast(problem)
-  else if (port.harbor.certified) toast('已进入「' + port.harbor.certified.name + '」')
+  else if (port.harbor.certified)
+    toast('已进入「' + port.harbor.logbook.name(port.harbor.certified.name) + '」')
   if (s.music) {
     document.addEventListener(
       'pointerdown',

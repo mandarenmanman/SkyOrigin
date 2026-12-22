@@ -29,21 +29,14 @@ try {
       const socket = { url: ws.url(), from: p.id, sent: [] }
       sockets.push(socket)
       ws.on('framesent', ({ payload }) => {
+        if (Buffer.isBuffer(payload)) {
+          assert.equal(payload.readUInt8(0), 2)
+          assert.equal(socket.sent[1], 'establish')
+          socket.sent.push('sealed')
+          return
+        }
         const { op } = JSON.parse(payload)
-        assert.ok(
-          [
-            'probe',
-            'login',
-            'listen',
-            'stop',
-            'knock',
-            'accept',
-            'decline',
-            'cancel',
-            'offer',
-            'answer',
-          ].includes(op),
-        )
+        assert.equal(op, ['probe', 'establish'][socket.sent.length])
         socket.sent.push(op)
       })
     })
@@ -88,7 +81,7 @@ try {
   await favoriteNode(g, { id: spare.id, url: favorite.url })
   await g.click('relay:listen:' + spare.id)
   await g.page
-    .getByText(/节点公钥不符/)
+    .getByText(/节点指纹不符/)
     .first()
     .waitFor()
   assert.deepEqual(sockets.find((s) => s.from === g.id).sent, ['probe'])
@@ -203,7 +196,7 @@ try {
   const admitted = favorite.stats().accepted
   const twin = await g.page.context().newPage()
   await twin.addInitScript(() => {
-    const keys = Object.keys(localStorage).filter((k) => k.startsWith('skyorigin.relay.'))
+    const keys = Object.keys(localStorage).filter((k) => k.startsWith('skyorigin.relay.pq1.'))
     if (keys.length === 1) localStorage.removeItem(keys[0])
   })
   await twin.goto(g.page.url(), { waitUntil: 'domcontentloaded' })

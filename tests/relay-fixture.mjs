@@ -1,10 +1,10 @@
-import { generateKeyPairSync, X509Certificate, createHash } from 'node:crypto'
+import { X509Certificate, createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, mkdir, unlink, rmdir } from 'node:fs/promises'
 import { resolve, dirname, join } from 'node:path'
 import { createRelay } from '../relay/server.mjs'
-import { worldId } from '../src/net/protocol.ts'
+import { worldId, createIdentity } from '../src/net/protocol.ts'
 
 function openssl() {
   if (process.env.OPENSSL) return process.env.OPENSSL
@@ -54,7 +54,7 @@ export async function fixture() {
     urls = []
   const config = { tls: { cert, key }, worlds: [worldId], accounts: 'any' }
   async function start(settings = {}) {
-    const { privateKey } = generateKeyPairSync('ed25519')
+    const privateKey = await createIdentity('relay')
     const r = createRelay({ ...config, key: privateKey, ...settings })
     const port = await r.listen()
     const url = 'wss://127.0.0.1:' + port + '/relay'

@@ -1,10 +1,10 @@
 import { createIdentity, hash, utf8, worldId, practice, type Identity } from './protocol.ts'
 
-// Private keys are non-extractable CryptoKeys. Never serialize them into saves or connection files.
+// Ed25519 and AES wrapping keys are non-extractable. The ML-DSA key is stored wrapped. Never export the identity.
 let database: Promise<IDBDatabase> | undefined
 function open() {
   database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('skyorigin.harbor', 1)
+    const request = indexedDB.open('skyorigin.harbor.pq1', 1)
     request.onupgradeneeded = () => request.result.createObjectStore('records')
     request.onerror = () => reject(request.error)
     request.onblocked = () => reject(new Error('请关闭其他云港窗口后重试'))

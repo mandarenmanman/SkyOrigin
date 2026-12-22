@@ -1,6 +1,9 @@
 import { safeId } from '../ids.ts'
+import { publicBytes, cipherBytes } from './secure.ts'
+import { sized, nonce, utf8 } from './codec.ts'
+import { sign, verify, type Identity } from './identity.ts'
 
-export const protocol = 'SkyOrigin/0.1'
+export const protocol = 'SkyOrigin/0.2'
 export const practice = 'sky-lake-01'
 export let worldId = practice
 // Called once during boot, only after checking the complete membership record.
@@ -20,12 +23,18 @@ export const services = [
   'group/1',
   'relay/1',
   'shop/1',
+  'friend/1',
+  'mail/1',
+  'passage/1',
+  'source/1',
+  'tour/1',
+  'freight/1',
 ]
 export const head = (type: string, world = worldId) => ({ protocol, worldId: world, type })
 export type Member = { key: string; islandId: string }
-export type Identity = Member & { secret: CryptoKey }
+export type { Identity } from './identity.ts'
 export type Header = ReturnType<typeof head>
-export type Hello = Header & { key: string; nonce: string }
+export type Hello = Header & { key: string; nonce: string; exchange: string }
 export type Proof = Header & { member: string; signature: string }
 export type Card = Header & {
   islandId: string
@@ -36,31 +45,7 @@ export type Card = Header & {
   signature: string
 }
 export type Data = Record<string, unknown>
-export const utf8 = new TextEncoder()
-export function encode(bytes: Uint8Array) {
-  let text = ''
-  for (let i = 0; i < bytes.length; i += 16384) text += String.fromCharCode(...bytes.subarray(i, i + 16384))
-  return btoa(text).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
-}
-export function decode(text: string) {
-  if (!/^[\w-]+$/.test(text)) throw new Error('无效的编码')
-  const data = atob(text.replaceAll('-', '+').replaceAll('_', '/'))
-  const bytes = new Uint8Array(data.length)
-  for (let i = 0; i < data.length; i++) bytes[i] = data.charCodeAt(i)
-  if (encode(bytes) !== text) throw new Error('编码格式不匹配')
-  return bytes
-}
-export const nonce = () => encode(crypto.getRandomValues(new Uint8Array(16)))
-export const hash = async (bytes: Uint8Array<ArrayBuffer>) =>
-  encode(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))
-export function sized(value: unknown, n: number): value is string {
-  if (typeof value !== 'string' || value.length !== Math.ceil((n * 4) / 3)) return false
-  try {
-    return decode(value).length === n
-  } catch {
-    return false
-  }
-}
+export { utf8, encode, decode, hash, nonce, sized } from './codec.ts'
 export const positive = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
 export const textField = (t: unknown, limit: number): t is string =>
   typeof t === 'string' &&
@@ -106,35 +91,23 @@ export function parse(text: string, limit = 65536): Data {
   }
   return value as Data
 }
-export async function createIdentity(islandId: string): Promise<Identity> {
-  if (!safeId(islandId)) throw new Error('岛屿编号无效')
-  const pair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, [
-    'sign',
-    'verify',
-  ])) as CryptoKeyPair
-  return {
-    islandId,
-    key: encode(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey))),
-    secret: pair.privateKey,
-  }
-}
-export async function sign(id: Identity, fields: unknown[]) {
-  return encode(
-    new Uint8Array(await crypto.subtle.sign('Ed25519', id.secret, utf8.encode(JSON.stringify(fields)))),
+export { createIdentity, sign, verify, signatureOK } from './identity.ts'
+export const greet = (me: Member): Hello => ({ ...head('hello'), key: me.key, nonce: nonce(), exchange: '' })
+export function checkHello(m: Data, other: Member): m is Hello {
+  return (
+    matches(m, 'hello', 'key nonce exchange') &&
+    m.key === other.key &&
+    sized(m.nonce, 16) &&
+    (sized(m.exchange, publicBytes) || sized(m.exchange, cipherBytes))
   )
 }
-export async function verify(key: string, fields: unknown[], signature: string) {
-  if (!sized(key, 32) || !sized(signature, 64)) return false
-  try {
-    const pub = await crypto.subtle.importKey('raw', decode(key), 'Ed25519', false, ['verify'])
-    return await crypto.subtle.verify('Ed25519', pub, decode(signature), utf8.encode(JSON.stringify(fields)))
-  } catch {
-    return false
-  }
-}
-export const greet = (me: Member): Hello => ({ ...head('hello'), key: me.key, nonce: nonce() })
-export function checkHello(m: Data, other: Member): m is Hello {
-  return matches(m, 'hello', 'key nonce') && m.key === other.key && sized(m.nonce, 16)
+function validPair(a: Hello, b: Hello) {
+  return (
+    a.nonce !== b.nonce &&
+    a.key !== b.key &&
+    ((sized(a.exchange, publicBytes) && sized(b.exchange, cipherBytes)) ||
+      (sized(a.exchange, cipherBytes) && sized(b.exchange, publicBytes)))
+  )
 }
 const proofFields = (a: Hello, b: Hello, member: string) => [
   protocol,
@@ -144,9 +117,12 @@ const proofFields = (a: Hello, b: Hello, member: string) => [
   b.key,
   a.nonce,
   b.nonce,
+  a.exchange,
+  b.exchange,
   member,
 ]
 export async function prove(id: Identity, a: Hello, b: Hello): Promise<Proof> {
+  if (id.key !== a.key || !validPair(a, b)) throw Error('身份核验需要完整的混合密钥协商')
   return { ...head('proof'), member: id.islandId, signature: await sign(id, proofFields(a, b, id.islandId)) }
 }
 export async function checkProof(m: Data, other: Member, a: Hello, b: Hello) {
@@ -154,6 +130,7 @@ export async function checkProof(m: Data, other: Member, a: Hello, b: Hello) {
     matches(m, 'proof', 'member signature') &&
     m.member === other.islandId &&
     a.key === other.key &&
+    validPair(a, b) &&
     typeof m.signature === 'string' &&
     verify(other.key, proofFields(a, b, other.islandId), m.signature)
   )
@@ -213,7 +190,15 @@ export class Chart {
     const id = card.islandId
     const member = this.members.get(id)
     if (!member) {
-      if (this.pending.size < 100) this.pending.set(card.signature, card)
+      if (this.pending.has(card.signature)) return 'duplicate'
+      const prior = [...this.pending.values()].filter((c) => c.owner === card.owner || c.islandId === id)
+      if (prior.some((c) => c.owner === card.owner && c.islandId !== id)) return 'invalid'
+      if (prior.some((c) => c.owner === card.owner && c.rev > card.rev)) return 'stale'
+      for (const other of prior)
+        if (other.owner === card.owner && other.rev < card.rev) this.pending.delete(other.signature)
+      if (this.pending.size >= 100 || prior.filter((c) => this.pending.has(c.signature)).length >= 3)
+        return 'invalid'
+      this.pending.set(card.signature, card)
       return 'missing'
     }
     if (member.key !== card.owner) return 'invalid'
@@ -236,9 +221,13 @@ export class Chart {
         this.pending.delete(signature)
       }
   }
-  sample(exclude: string[], seen: Set<string>, limit: number) {
+  sample(exclude: string[], seen: Set<string>, limit: number, allow: (card: Card) => boolean = () => true) {
     const pool = [...this.cards.values()].filter(
-      (c) => !exclude.includes(c.islandId) && !this.conflicts.has(c.islandId) && !seen.has(c.signature),
+      (c) =>
+        !exclude.includes(c.islandId) &&
+        !this.conflicts.has(c.islandId) &&
+        !seen.has(c.signature) &&
+        allow(c),
     )
     const batch: Card[] = []
     while (pool.length && batch.length < limit) {

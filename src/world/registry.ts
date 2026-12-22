@@ -4,7 +4,7 @@ import type { Harbor } from '../net/harbor.ts'
 import { fresh, restore, storageKey, type Island } from '../state.ts'
 import { audit, merge, endorse, type Book, type State } from './rules.ts'
 
-const selected = 'skyorigin.selected'
+const selected = 'skyorigin.selected.pq1'
 const fileLimit = 2097152
 type Summary = { id: string; name: string }
 const ledgerKey = (account: string, id: string) => 'council:' + account + ':' + id
@@ -38,6 +38,11 @@ async function openWorld(id: string, s: Island, h: Harbor) {
   const data = raw ? restore(raw) : { ...fresh(), id: citizen.islandId }
   if (data.id !== citizen.islandId) throw new Error('世界存档归属不符')
   enterWorld(id)
+  h.inviteSlots = [...state.citizens.values()]
+    .filter((c) => c.inviter === me.key)
+    .map((c) => ({ key: c.key, islandId: c.islandId, slot: c.slot, active: c.active }))
+  const inviter = state.citizens.get(citizen.inviter)
+  if (inviter?.active) h.inviter = { key: inviter.key, islandId: inviter.islandId }
   h.certified = {
     name: book.genesis.name,
     me: { ...me, islandId: citizen.islandId },

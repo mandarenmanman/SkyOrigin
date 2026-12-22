@@ -15,7 +15,10 @@ type Row = Omit<Photo, 'cover'> & { cover: 0 | 1 }
 
 function album<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open(worldId === practice ? 'skyorigin.photos' : 'skyorigin.photos.' + worldId, 1)
+    const open = indexedDB.open(
+      worldId === practice ? 'skyorigin.photos.pq1' : 'skyorigin.photos.pq1.' + worldId,
+      1,
+    )
     let blocked = false
     open.onupgradeneeded = () => {
       if (blocked) return open.transaction?.abort()

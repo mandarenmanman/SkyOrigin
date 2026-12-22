@@ -1,6 +1,6 @@
 {
   "name": "skyorigin",
-  "version": "0.5.2",
+  "version": "0.7.4",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,13 +9,14 @@
     "package": "npm run build && node scripts/package.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:harbor": "node tests/harbor.mjs && node --experimental-strip-types tests/nearby-passage.mjs && node tests/sources.mjs && node tests/freight.mjs && node --experimental-strip-types tests/atlas.mjs",
     "test:browser": "node tests/browser.mjs",
     "test:duty": "node tests/duty.mjs",
     "test:shop": "node tests/shop.mjs && node tests/basket.mjs",
     "test:route": "node tests/route.mjs",
     "check:route": "node --experimental-strip-types scripts/check-route.mjs",
     "test:release": "node --experimental-strip-types tests/release.mjs",
-    "test:upgrade": "node tests/upgrade.mjs dist/SkyOrigin-v0.2.0.zip && node tests/upgrade.mjs dist/SkyOrigin-v0.3.0.zip && node tests/upgrade.mjs dist/SkyOrigin-v0.4.0.zip && node tests/upgrade.mjs dist/SkyOrigin-v0.4.1.zip && node tests/upgrade.mjs dist/SkyOrigin-v0.5.0.zip && node tests/upgrade.mjs dist/SkyOrigin-v0.5.1.zip",
+    "test:upgrade": "node tests/upgrade.mjs dist/SkyOrigin-v0.7.0.zip",
     "test:ui": "node tests/ui.mjs",
     "test:network": "node tests/network.mjs && node tests/discovery.mjs && node tests/reader.mjs && node tests/copies.mjs && node tests/chat.mjs && node tests/jade.mjs",
     "test:gossip": "node --experimental-strip-types tests/gossip.mjs",
@@ -32,9 +33,11 @@
     "test:world": "node tests/world.mjs",
     "relay:init": "node --experimental-strip-types relay/start.mjs --init",
     "relay": "node --experimental-strip-types relay/start.mjs",
-    "test:relay": "node --experimental-strip-types tests/relay-server.mjs && node --experimental-strip-types tests/relay.mjs && node --experimental-strip-types tests/relay-paths.mjs"
+    "test:relay": "node --experimental-strip-types tests/relay-server.mjs && node --experimental-strip-types tests/relay.mjs && node --experimental-strip-types tests/relay-paths.mjs",
+    "test:performance": "node --experimental-strip-types tests/performance.mjs"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "playwright-core": "^1.66.0",
     "prettier": "^3.10.3",
     "typescript": "5.9",
@@ -42,6 +45,9 @@
     "vite-plugin-singlefile": "^2.3.4"
   },
   "dependencies": {
+    "@noble/ciphers": "2.5.0",
+    "@noble/hashes": "2.5.0",
+    "@noble/post-quantum": "0.8.0",
     "nostr-tools": "2.26.1",
     "ws": "8.23.3"
   }

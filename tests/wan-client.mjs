@@ -163,12 +163,25 @@ export async function openPlayer(options) {
               )
           }
         }
-        const orig = RTCDataChannel.prototype.send
-        RTCDataChannel.prototype.send = function (raw) {
-          const m = JSON.parse(raw)
-          log.totalSent++
+        const logical = (m) => {
           if (['hello', 'proof', 'visit/1'].includes(m.type))
             log.sent.push(m.type === 'visit/1' ? m.op : m.type)
+        }
+        const prefix = 'SkyOrigin/0.2/data\n'
+        const encode = TextEncoder.prototype.encode
+        TextEncoder.prototype.encode = function (text) {
+          if (typeof text === 'string' && text.startsWith(prefix))
+            logical(JSON.parse(text.slice(prefix.length)))
+          return encode.call(this, text)
+        }
+        const orig = RTCDataChannel.prototype.send
+        RTCDataChannel.prototype.send = function (raw) {
+          log.totalSent++
+          if (typeof raw === 'string') {
+            const m = JSON.parse(raw)
+            if (m.type !== 'hello' || !m.exchange) throw Error('Unexpected unsealed message')
+            logical(m)
+          } else if (!ArrayBuffer.isView(raw) || raw[0] !== 2) throw Error('Unexpected wire record')
           return orig.call(this, raw)
         }
       },
@@ -211,7 +224,7 @@ export async function openPlayer(options) {
           totalSent: log.totalSent,
         }
       })
-    const id = async () => p.evaluate(() => JSON.parse(localStorage.getItem('skyorigin.home.v1')).id)
+    const id = async () => p.evaluate(() => JSON.parse(localStorage.getItem('skyorigin.home.pq1')).id)
     const info = async () => ({ sockets, issues, ...(await status()) })
     await p.goto(game.href)
     await p.locator('#loading').waitFor({ state: 'detached' })
@@ -269,6 +282,10 @@ export async function openPlayer(options) {
       }, secret)
     return {
       async dispatch(action, arg) {
+        if (lab && action.startsWith('harbor-')) {
+          const { isolatedHarbor } = await import('./isolated-harbor.mjs')
+          return isolatedHarbor(p, action, arg)
+        }
         switch (action) {
           case 'ready':
             return {

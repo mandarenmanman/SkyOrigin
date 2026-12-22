@@ -34,20 +34,27 @@ import {
 } from '../src/net/visit.ts'
 import { fresh, place, pages } from '../src/state.ts'
 
-const examples = [
-  ...(await readFile(new URL('../PROTOCOL.md', import.meta.url), 'utf8')).matchAll(
-    /```json\s+([\s\S]+?)\s+```/g,
-  ),
-].map((x) => JSON.parse(x[1]))
+import { Handshake } from '../src/net/secure.ts'
+const examples = JSON.parse(
+  await readFile(new URL('../docs/protocol-examples.json', import.meta.url), 'utf8'),
+)
 const alice = await createIdentity('alice')
 const bob = await createIdentity('bob')
 
 test('N05 双方签名绑定本次随机数，对方公钥和成员记录', async () => {
   const a = greet(alice),
     b = greet(bob)
+  const caller = new Handshake(),
+    guest = new Handshake()
+  await assert.rejects(prove(alice, a, b))
+  a.exchange = caller.start()
+  b.exchange = guest.respond(a.exchange, ['test'])
+  caller.finish(b.exchange, ['test'])
+  caller.close()
+  guest.close()
   const p = await prove(alice, a, b)
   assert.equal(await checkProof(p, alice, a, b), true)
-  assert.equal(await checkProof(p, alice, a, greet(bob)), false)
+  assert.equal(await checkProof(p, alice, a, { ...b, nonce: greet(bob).nonce }), false)
   assert.equal(await checkProof(p, bob, a, b), false)
   assert.equal(await checkProof({ ...p, worldId: 'else' }, alice, a, b), false)
   assert.equal(await checkProof({ ...p, extra: true }, alice, a, b), false)
@@ -57,7 +64,7 @@ test('N05 双方签名绑定本次随机数，对方公钥和成员记录', asyn
 })
 test('协商文件绑定目标和协议，篡改或跨世界时在建连前拒绝', async () => {
   const m = {
-    protocol: 'SkyOrigin/0.1',
+    protocol: 'SkyOrigin/0.2',
     worldId: 'sky-lake-01',
     type: 'answer',
     key: alice.key,

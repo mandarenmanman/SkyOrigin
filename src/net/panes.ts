@@ -1,3 +1,5 @@
+import { prose, title as safeTitle } from '../port/reading'
+import { current } from './copies'
 import { group, row, button as btn, hint, esc, item, icon } from '../ui'
 import type { Pane } from '../panels'
 import { toggle } from '../workshop'
@@ -67,6 +69,19 @@ export function chartPane(h: Harbor): Pane {
     back: 'dock',
     body:
       requests.map((p) => requestRow(h, p)).join('') +
+      (h.introductions.invite ? row('port:intro', '有人请朋友牵线', '核对本次连接', item('mail')) : '') +
+      row(
+        'atlas:home',
+        '展开云海图',
+        h.logbook.unread ? '新线索 · ' + h.logbook.unread + ' 座岛' : '查看岛屿、足迹和商路',
+        item('compass'),
+      ) +
+      (h.logbook.requests
+        ? row('port:deck', '待回友书 · ' + h.logbook.requests, '查看好友申请', item('mail'))
+        : '') +
+      (h.trade.unread
+        ? row('trade:ledger', '货栈来信 · ' + h.trade.unread, '核对货单与回执', item('bag'))
+        : '') +
       (active
         ? row(
             'find:home',
@@ -133,7 +148,7 @@ export function chartPane(h: Harbor): Pane {
           ? '本世界的正式成员'
           : h.chart.pending.size
             ? '有 ' + h.chart.pending.size + ' 张名片等待补证'
-            : '查看公钥，导入已核对的成员凭证',
+            : '查看身份指纹，导入已核对的成员凭证',
         item('scroll'),
       ) +
       row('net:copies', '书架代管', '核对授权、阅读指定给你的副本。', item('book')) +
@@ -183,11 +198,13 @@ function settingsPane(h: Harbor): Pane {
         item('camera'),
         h.photos,
       ) +
+      row('port:profile', '预览名片', '公开称呼与简介的分享范围', item('scroll')) +
+      row('port:safety', '内容防护', '查看过滤偏好与屏蔽名单', item('settings')) +
       row('guest', '预览公开书架', '登岛须逐次同意。', item('book')) +
       row('gallery', '预览公开照片', '不会通过名片发送照片。', item('island')) +
       hint(
         h.certified
-          ? '受邀世界 · ' + esc(h.certified.name)
+          ? '受邀世界 · ' + esc(h.logbook.name(h.certified.name))
           : '练习岛仅用于测试，正式邀请请进入「受邀小世界」。',
       ),
   }
@@ -206,8 +223,8 @@ function pairPane(h: Harbor): Pane {
         contact(m.key) +
         hint(
           h.chart.members.has(m.islandId)
-            ? '公钥与已登记成员一致。'
-            : '首次连接。请和朋友核对以上公钥，再登记为测试组成员。',
+            ? '身份指纹与已登记成员一致。'
+            : '首次连接。请和朋友核对以上身份指纹，再登记为测试组成员。',
         ) +
         hint('直连会与对方交换本机候选网络地址。确认前请核实来源。') +
         group(
@@ -263,6 +280,15 @@ function peerPane(h: Harbor, id: string): Pane {
               ? 'TURN 中转 · 未广播名片'
               : '私下直连 · 未广播名片',
       ) +
+      row(
+        'port:card:' + (p?.other.key ?? card!.owner),
+        '岛屿详情 · 好友与收藏',
+        '查看来源、收藏、送友书或屏蔽。',
+        item('compass'),
+      ) +
+      (p?.link.features.includes('freight/1')
+        ? row('trade:new:' + id, '开辟商路', '定价、发货与离岛代管', item('bag'))
+        : '') +
       (p?.hosting
         ? row('net:deny:' + id, '结束接待', '对方目前可浏览你的岛与公开书架。', item('island'))
         : '') +
@@ -319,7 +345,7 @@ function peerPane(h: Harbor, id: string): Pane {
               ' 条',
           )
         : '') +
-      hint('公钥　' + short(p?.other.key ?? card!.owner)) +
+      hint('身份指纹　' + short(p?.other.key ?? card!.owner)) +
       (p
         ? btn('net:disconnect:' + id, p.link.relayed ? '断开连接' : '断开直连', 'danger')
         : btn('net:chart', '回到航图', 'alt')),
@@ -330,11 +356,38 @@ function photosPane(h: Harbor, id: string, cache?: Cache, selected = ''): Pane {
   const via = h.copies.via.get(id)
   const viewer = p?.viewer ?? via?.viewer
   cache = viewer?.cache ?? cache
+  if (cache && cache.index.islandId !== id) cache = undefined
   const active = viewer?.selected || selected
   const items = cache && !cache.conflict ? cache.index.items : []
   const photo =
     items.find((t) => t[0] === active) ?? items.find((t) => t[0] === cache?.index.cover) ?? items[0]
   const file = photo && cache?.files[photo[0]]
+  const key = cache?.index.owner
+  if (key && h.logbook.blocked.has(key)) return chartPane(h)
+  const mode = photo && key ? h.logbook.media(key, photo[0]) : 'review'
+  const review = photo ? 'net:review:' + id + ':' + photo[0] + ':' : ''
+  const controls =
+    mode === 'hidden'
+      ? hint('已隐藏此图，不会自动取图。') + btn(review + 'reset', '重新审核', 'alt')
+      : mode === 'review'
+        ? '<div class="guard-photo">' +
+          item('camera') +
+          '<b>图片待审核</b><small>核对后可自行选择查看。画面内容未知。</small></div>' +
+          group(
+            btn(review + 'hide', '隐藏此图', 'alt'),
+            btn(review + 'peek', '仅本次查看', 'btn', !viewer?.waiting && (!!file || !!viewer)),
+          )
+        : file
+          ? '<img class="fullphoto" alt="公开明信片" src="' +
+            esc(file) +
+            '">' +
+            group(
+              btn(review + 'hide', '隐藏此图', 'alt'),
+              h.logbook.policy.level !== 'strict' && !h.logbook.kept.has(key + '/' + photo?.[0])
+                ? btn(review + 'keep', '认可此图', 'alt')
+                : '',
+            )
+          : hint(viewer ? '等待照片' : '本机没有缓存这张图')
   return {
     title: '风景 · ' + esc(h.name(id)),
     back: via || (!p && !h.chart.cards.has(id)) ? 'net:copies' : 'net:peer:' + id,
@@ -345,15 +398,13 @@ function photosPane(h: Harbor, id: string, cache?: Cache, selected = ''): Pane {
       (viewer?.error ? hint(esc(viewer.error)) : '') +
       (photo
         ? '<h3 class="page-title">' +
-          esc(photo[2] || '未题名') +
+          safeTitle(photo[2] || '未题名') +
           (cache?.index.cover === photo[0] ? ' · 封面' : '') +
           '</h3>' +
-          (file
-            ? '<img class="fullphoto" alt="公开明信片" src="' + esc(file) + '">'
-            : hint(viewer ? '等待照片' : '本机没有缓存这张图')) +
-          '<p class="prose">' +
-          esc(photo[3]) +
-          '</p>' +
+          controls +
+          '<div class="prose">' +
+          prose(photo[3], key) +
+          '</div>' +
           '<div class="road-options">' +
           items
             .map(([hash], i) =>
@@ -427,12 +478,12 @@ export function booksPane(
       back: home + ':' + page[1],
       body:
         '<h3 class="page-title">' +
-        esc(page[2]) +
+        safeTitle(page[2]) +
         '</h3>' +
-        hint('作者 · ' + esc(ed.name) + ' 岛主') +
-        '<p class="prose">' +
-        esc(page[3]) +
-        '</p>' +
+        hint('作者 · ' + safeTitle(ed.name) + ' 岛主') +
+        '<div class="prose">' +
+        prose(page[3], p?.other.key) +
+        '</div>' +
         (!p
           ? hint('访客可免费阅读并自行收藏。')
           : (saved
@@ -442,29 +493,35 @@ export function booksPane(
                 '</select></label>' +
                 btn('net:collect:' + id + ':' + arg, '收藏到我的藏书楼')) +
             hint('阅读和收藏免费，收藏默认仅自己可见。') +
-            (jade ? row('jade:issue:' + id, '给本楼岛主留牌', esc(ed.name), item('jade')) : '')),
+            (jade ? row('jade:issue:' + id, '给本楼岛主留牌', safeTitle(ed.name), item('jade')) : '')),
     }
   }
   if (op === 'reference' && ref) {
     const known = h.chart.members.get(ref[2])?.key === ref[3]
     const source = known ? h.peers.get(ref[2])?.edition : undefined
     const original = source?.books.find((b) => b[0] === ref[4])
+    const clipped = h.logbook.references.some(
+      (r) => r.key === ref[3] && r.islandId === ref[2] && r.article === ref[4],
+    )
     return {
       title: '书楼推荐',
       back: home + ':' + ref[1],
       body:
-        '<p class="prose">' +
-        esc(ref[5] || '岛主推荐你读一读这页书。') +
-        '</p>' +
+        '<div class="prose">' +
+        prose(ref[5] || '岛主推荐你读一读这页书。', p?.other.key) +
+        '</div>' +
         hint(
-          '推荐者 · ' + esc(ed.name) + ' 岛主<br>原作者 · ' + (known ? esc(h.name(ref[2])) : short(ref[3])),
+          '推荐者 · ' +
+            safeTitle(ed.name) +
+            ' 岛主<br>原作者 · ' +
+            (known ? esc(h.name(ref[2])) : short(ref[3])),
         ) +
         (!p
           ? hint('只展示出处和公开推荐语。原文需另行向原作者申请阅读。')
           : original
             ? row(
                 'net:article:' + ref[2] + ':' + ref[4],
-                esc(original[2]),
+                safeTitle(original[2]),
                 '阅读作者当前公开的版本',
                 item('book'),
               )
@@ -472,31 +529,43 @@ export function booksPane(
               ? hint('原作者已撤回这篇作品。')
               : known && (h.chart.cards.has(ref[2]) || h.peers.has(ref[2]))
                 ? btn('net:peer:' + ref[2], '拜访原作者')
-                : hint('尚未发现来源岛屿，需先核对作者并获得登岛许可。')),
+                : h.logbook.blocked.has(ref[3])
+                  ? hint('已屏蔽原作者。')
+                  : h.logbook.pins.get(ref[3])?.islandId === ref[2]
+                    ? btn('atlas:locate:' + ref[3], '在云海图核对出处')
+                    : hint('尚未发现来源岛屿，需先核对作者并获得登岛许可。') +
+                      (p.link.features.includes('source/1')
+                        ? btn('net:source:' + id + ':' + arg, '向本楼寻访出处', 'alt')
+                        : '')) +
+        (p && !h.logbook.blocked.has(ref[3]) && ref[3] !== h.me.key && !original && !source
+          ? clipped
+            ? hint('已夹入云港的出处簿。')
+            : btn('net:clip:' + id + ':' + arg, '夹入出处簿', 'alt')
+          : ''),
     }
   }
   const loft = ed.lofts.find((l) => l[0] === arg)?.[0] ?? 'home'
   const list =
     ed.books
       .filter((b) => b[1] === loft)
-      .map((b) => row(route + 'article:' + id + ':' + b[0], esc(b[2]), '岛主手记', item('scroll')))
+      .map((b) => row(route + 'article:' + id + ':' + b[0], safeTitle(b[2]), '岛主手记', item('scroll')))
       .join('') +
     ed.recommendations
       .filter((r) => r[1] === loft)
       .map((r) =>
-        row(route + 'reference:' + id + ':' + r[0], '岛主推荐', esc(r[5] || '查看出处'), item('book')),
+        row(route + 'reference:' + id + ':' + r[0], '岛主推荐', safeTitle(r[5] || '查看出处'), item('book')),
       )
       .join('')
   return {
-    title: esc(ed.name) + ' · 藏书楼',
+    title: safeTitle(ed.name) + ' · 藏书楼',
     back: inScene ? 'close' : 'net:peer:' + id,
     body:
       '<div class="road-options">' +
-      ed.lofts.map((l) => btn(home + ':' + l[0], esc(l[1]), l[0] === loft ? 'chosen' : '')).join('') +
+      ed.lofts.map((l) => btn(home + ':' + l[0], safeTitle(l[1]), l[0] === loft ? 'chosen' : '')).join('') +
       '</div>' +
       (list || hint('这里还没有公开的书页。')) +
       hint(p ? '只读 · 公开书架第 ' + p.edition!.seq + ' 版' : '本地预览 · 仅显示访客可读的内容') +
-      (jade ? row('jade:issue:' + id, '自愿给岛主留牌', esc(ed.name), item('jade')) : ''),
+      (jade ? row('jade:issue:' + id, '自愿给岛主留牌', safeTitle(ed.name), item('jade')) : ''),
   }
 }
 function copiesPane(h: Harbor): Pane {
@@ -522,7 +591,7 @@ function copiesPane(h: Harbor): Pane {
     )
     .join('')
   const pictures = [...copies.incoming.values()]
-    .filter((l) => l.album)
+    .filter((l) => l.album && current(l) && !h.logbook.blocked.has(l.owner))
     .map((l) => {
       const keeper = [...h.peers.values()].find(
         (p) => p.other.key === l.keeper && p.link.features.includes('gallery/1'),
@@ -550,26 +619,31 @@ function copiesPane(h: Harbor): Pane {
       pictures +
       label('我委托的副本') +
       ([...copies.issued.values()]
-        .filter((l) => l.edition)
+        .filter((l) => current(l))
         .map((l) =>
           row(
             'net:revoke:' + l.keeper,
             name(l.keeper) + ' 代管',
-            '读者 · ' + name(l.reader) + (l.album ? ' · 含公开图片' : '') + '　点此撤销授权',
+            '读者 · ' +
+              name(l.reader) +
+              (l.album ? ' · 含公开图片' : '') +
+              (l.tourUntil ? ' · 漫游至 ' + new Date(l.tourUntil).toLocaleString('zh-CN') : '') +
+              '　点此撤销授权',
             item('scroll'),
           ),
         )
         .join('') || empty) +
       label('我代管的副本') +
       ([...copies.held.values()]
-        .filter((c) => c.view)
+        .filter((c) => c.view && current(c.lease))
         .map(
           (c) =>
             '<p>' +
-            esc(c.view!.name) +
+            safeTitle(c.view!.name) +
             ' · 仅供 ' +
             name(c.lease.reader) +
-            ' 阅读</p>' +
+            (c.lease.tourUntil ? ' 漫游至 ' + new Date(c.lease.tourUntil).toLocaleString('zh-CN') : ' 阅读') +
+            '</p>' +
             (c.lease.album
               ? hint('已获准代管本版公开照片。请在原岛主在线时逐张查看要代管的照片，最多缓存 6 张。')
               : ''),
@@ -593,8 +667,11 @@ export function portPane(
       return copiesPane(h)
     case 'assign': {
       if (!p?.hosting) return copiesPane(h)
-      const others = [...h.chart.members.values()].filter((m) => m.key !== p.other.key && m.key !== h.me.key)
-      if (h.copies.issued.get(p.other.key)?.edition) return copiesPane(h)
+      const others = [...h.chart.members.values()].filter(
+        (m) => m.key !== p.other.key && m.key !== h.me.key && !h.logbook.blocked.has(m.key),
+      )
+      const issued = h.copies.issued.get(p.other.key)
+      if (issued && current(issued)) return copiesPane(h)
       return {
         title: '指定副本读者',
         back: 'net:peer:' + id,
@@ -617,6 +694,10 @@ export function portPane(
                 )
                 .join('') +
               '</select></label>' +
+              (p.link.features.includes('tour/1')
+                ? '<label class="field" for="lease-tour">允许读者<select id="lease-tour"><option value="0">仅看书架 · 至撤销</option><option value="1">离岛漫游 · 1 小时</option><option value="8">离岛漫游 · 8 小时</option><option value="24">离岛漫游 · 24 小时</option><option value="72">离岛漫游 · 3 天</option></select></label>' +
+                  hint('漫游仅能查看签署时的公开布局和书页。到期整份副本失效。代管人无权代收货、签牌或改建。')
+                : '') +
               (h.photos && p.link.features.includes('gallery/1')
                 ? '<label class="check"><input type="checkbox" id="lease-photos">同时托付本版公开照片</label>' +
                   hint(
@@ -629,25 +710,29 @@ export function portPane(
     }
     case 'edition': {
       const r = h.copies.reading.get(arg)
-      if (!p || !r) return copiesPane(h)
+      if (!p || !r || r.lease.keeper !== p.other.key || !current(r.lease)) return copiesPane(h)
       return {
-        title: esc(r.view.name) + ' · 副本',
-        back: 'net:copies',
+        title: safeTitle(r.view.name) + ' · 副本',
+        back: inScene ? 'close' : 'net:copies',
         body:
           hint('岛主签名 · 只读 · ' + new Date(r.lease.at).toLocaleString('zh-CN')) +
+          (r.lease.tourUntil
+            ? hint('代管接待至 ' + new Date(r.lease.tourUntil).toLocaleString('zh-CN')) +
+              (inScene ? btn('close', '回到副本') : btn('net:tour:' + id + ':' + arg, '漫游离线岛屿'))
+            : '') +
           r.view.lofts
             .map(
               ([loft, name]) =>
-                label(esc(name)) +
+                label(safeTitle(name)) +
                 (r.view.books
                   .filter((b) => b[1] === loft)
                   .map(
                     (b) =>
                       '<details class="copied"><summary>' +
-                      esc(b[2]) +
-                      '</summary><p class="prose">' +
-                      esc(b[3]) +
-                      '</p>' +
+                      safeTitle(b[2]) +
+                      '</summary><div class="prose">' +
+                      prose(b[3], r.view.owner) +
+                      '</div>' +
                       (s.notes.some((n) => n.source?.owner === r.view.owner && n.source.article === b[0])
                         ? hint('已收藏')
                         : btn('net:saveCopy:' + id + ':' + arg + ':' + b[0], '收藏到家园阁', 'alt')) +
@@ -656,7 +741,8 @@ export function portPane(
                   .join('') || hint('这里还没有公开的书页。')),
             )
             .join('') +
-          (h.chart.cards.get(r.view.islandId)?.services.includes('jade/1')
+          row('port:write:' + r.view.owner, '给原岛主留言', '代管人不会看到正文', item('mail')) +
+          (!inScene && h.chart.cards.get(r.view.islandId)?.services.includes('jade/1')
             ? row(
                 'jade:issue:' + r.view.islandId,
                 '给原岛主留牌',
@@ -675,15 +761,22 @@ export function portPane(
         title: h.certified ? '已见证成员' : '测试组成员',
         back,
         body:
-          label('本机公钥') +
+          label('本机身份指纹') +
           contact(h.me.key) +
-          hint('世界 ' + worldId + ' · 已核对 ' + (h.chart.members.size - 1) + ' 位朋友') +
+          hint(
+            '世界 ' +
+              worldId +
+              ' · 已核对 ' +
+              [...h.chart.members.values()].filter((m) => m.key !== h.me.key && !h.logbook.blocked.has(m.key))
+                .length +
+              ' 位岛主',
+          ) +
           (h.certified
             ? row('world:home', '邀请关系', '回练习岛合并新的见证记录', item('island'))
             : group(btn('net:credential', '导出凭证', 'alt'), btn('net:register', '补充凭证')) +
               hint('仅手动登记已核实身份的测试成员。名片缺少归属凭证时不会展示或转发。')) +
           [...h.chart.members.values()]
-            .filter((m) => m.key !== h.me.key)
+            .filter((m) => m.key !== h.me.key && !h.logbook.blocked.has(m.key))
             .map((m) => '<p>' + esc(h.name(m.islandId)) + ' · ' + short(m.key) + '</p>')
             .join(''),
       }
@@ -691,7 +784,8 @@ export function portPane(
       return {
         title: '本机成员凭证',
         back: 'net:members',
-        body: exportCode(credential, 'member') + hint('仅含测试世界、岛屿编号、公钥和签名。不会导出私钥。'),
+        body:
+          exportCode(credential, 'member') + hint('仅含测试世界、岛屿编号、身份指纹和签名。不会导出私钥。'),
       }
     case 'register':
       return {

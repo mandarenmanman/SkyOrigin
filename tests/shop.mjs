@@ -4,7 +4,7 @@ const all = []
 async function stage(player, key, phase) {
   await player.page.waitForFunction(
     ([key, phase]) => {
-      const s = JSON.parse(localStorage.getItem('skyorigin.home.v1'))
+      const s = JSON.parse(localStorage.getItem('skyorigin.home.pq1'))
       const book = key === 'orders' ? s.stall?.orders : key === 'stamps' ? s.stamps : s.wallet
       return Object.values(book ?? {}).some((x) => (x.entry ?? x).chain.steps.at(-1).op === phase)
     },

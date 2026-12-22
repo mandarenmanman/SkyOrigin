@@ -1,5 +1,16 @@
+import { signatureOK } from '../net/identity.ts'
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent, type Event } from 'nostr-tools/pure'
-import { v2 } from 'nostr-tools/nip44'
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js'
+import {
+  reunionKeys,
+  exchangeKeys,
+  publicBytes,
+  cipherBytes,
+  encapsulate,
+  decapsulate,
+  sealOnce,
+  openOnce,
+} from '../net/secure.ts'
 import { safeId } from '../ids.ts'
 import {
   decode,
@@ -18,17 +29,45 @@ import {
 } from '../net/protocol.ts'
 import { callSeconds, eventKind, liveSeconds, type Scope } from './mode.ts'
 
-const domain = 'SkyOrigin/Discovery-1'
+const domain = 'SkyOrigin/Discovery-2'
+export function discoveryKeys() {
+  // These keys must not be derived from the public relay's classical identity.
+  const auth = ml_dsa65.keygen()
+  const kem = exchangeKeys()
+  const secret = generateSecretKey()
+  return {
+    secret,
+    pub: getPublicKey(secret),
+    auth,
+    kem,
+    verifyKey: encode(auth.publicKey),
+    exchange: encode(kem.publicKey),
+    destroy() {
+      secret.fill(0)
+      auth.secretKey.fill(0)
+      kem.secretKey.fill(0)
+    },
+  }
+}
+type Keys = ReturnType<typeof discoveryKeys>
 const hex = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
 export type Route = { topic: string; scope: Scope; friend?: Member; secret?: Uint8Array; creator: boolean }
-export type Beacon = Member & { op: 'here' | 'bye'; seq: number; pub: string; topic: string; until: number }
+export type Beacon = Member & {
+  exchange: string
+  verifyKey: string
+  op: 'here' | 'reply' | 'bye'
+  seq: number
+  pub: string
+  topic: string
+  until: number
+}
 export type Packet = {
   op: 'request' | 'decline' | 'accept' | 'offer' | 'answer' | 'cancel'
   call: string
   deadline: number
   data: string
 }
-export const createCode = () => encode(generateSecretKey())
+export const createCode = () => encode(crypto.getRandomValues(new Uint8Array(32)))
 export async function routeFor(
   me: Member,
   scope: Scope,
@@ -42,27 +81,30 @@ export async function routeFor(
     try {
       if (!sized(code, 32)) throw Error()
       secret = decode(code)
-      audience = [getPublicKey(secret)]
+      if (!secret.some(Boolean)) throw Error()
+      audience = [await hash(utf8.encode(JSON.stringify([domain, 'invite', code])))]
     } catch {
       throw new Error('请粘贴对方本次生成的完整邀请码。')
     }
   } else if (scope === 'friends') {
     if (!other || other.key === me.key) throw new Error('请先选择已登记的朋友。')
     audience = [me.key, other.key].sort()
+    // Mask public-key bundles from passive topic subscribers. Both IDs are
+    // public, so this is metadata minimization, not a shared private secret.
+    secret = decode(await hash(utf8.encode(JSON.stringify([domain, worldId, 'beacon', audience]))))
   }
   const topic = await hash(utf8.encode(JSON.stringify([domain, worldId, scope, audience])))
   return { topic, scope, friend: scope === 'friends' ? other : undefined, secret, creator }
 }
 
-// Only the two just-authenticated browsers have these nonces. Re-open neither
+// A separate key from the prior secure session protects the return route. Re-open neither
 // the invitation nor the normal friend topic after an unexpected interruption.
-export async function reunionRoute(me: Member, other: Member, binding: [string, string]): Promise<Route> {
+export async function reunionRoute(me: Member, other: Member, binding: [string, string], secret: Uint8Array) {
   if (binding.some((n) => !sized(n, 16)) || binding[0] === binding[1]) throw Error('缺少连接凭证')
-  const route = await routeFor(me, 'friends', other)
-  route.topic = await hash(
-    utf8.encode(JSON.stringify([domain, 'resume/1', route.topic, [...binding].sort()])),
-  )
-  return route
+  if (me.key === other.key) throw Error('重连身份不符')
+  // Derive before yielding. Cancellation may wipe the plan immediately.
+  const context = [domain, worldId, 'resume/1', [me.key, other.key].sort(), [...binding].sort()]
+  return { scope: 'friends' as const, friend: other, creator: false, ...reunionKeys(secret, context) }
 }
 
 function fields(
@@ -72,28 +114,45 @@ function fields(
   op: string,
   seq: number,
   stamp: number,
+  exchange: string,
+  verifyKey: string,
   received = false,
 ) {
-  const values = [domain, worldId, r.scope, r.topic, pub, owner.key, owner.islandId, op, seq, stamp]
+  const values = [
+    domain,
+    worldId,
+    r.scope,
+    r.topic,
+    pub,
+    owner.key,
+    owner.islandId,
+    op,
+    seq,
+    stamp,
+    exchange,
+    verifyKey,
+  ]
   // Two guests using the same copied code cannot pair after the host leaves.
   if (r.scope === 'invite') values.push(r.creator !== received ? 'host' : 'guest')
   return values
 }
-const shared = v2.utils.getConversationKey
 export async function announce(
   me: Identity,
-  secret: Uint8Array,
+  keys: Keys,
   r: Route,
   op: Beacon['op'],
   seq: number,
   stamp: number,
 ) {
-  const pub = getPublicKey(secret)
-  const proof = await sign(me, fields(r, pub, me, op, seq, stamp))
-  // Paired users already know each other's game keys. Never publish their IDs.
-  const body = r.friend ? { op, seq, proof } : { op, seq, proof, key: me.key, islandId: me.islandId }
+  const { secret, pub } = keys
+  // Departure is still dual-signed, but cannot authorize any new messages.
+  const exchange = op === 'bye' ? '' : keys.exchange
+  const verifyKey = op === 'bye' ? '' : keys.verifyKey
+  const proof = await sign(me, fields(r, pub, me, op, seq, stamp, exchange, verifyKey))
+  const proofBody = { op, seq, proof, exchange, verifyKey }
+  const body = r.friend ? proofBody : { ...proofBody, key: me.key, islandId: me.islandId }
   const raw = JSON.stringify(body)
-  const content = r.secret ? v2.encrypt(raw, shared(r.secret, pub)) : raw
+  const content = r.secret ? sealOnce(r.secret, [domain, 'presence', r.topic, pub, stamp], raw) : raw
   return finalizeEvent({ kind: eventKind, content, created_at: stamp, tags: [['t', r.topic]] }, secret)
 }
 
@@ -126,7 +185,7 @@ export function checkEvent(
     return
   const [field, target] = value.tags[0]
   if (field === 't') {
-    if (!topics.has(target) || value.content.length > 2048) return
+    if (!topics.has(target) || value.content.length > 18000) return
   } else if (field !== 'p' || target !== pub || !known(value.pubkey) || value.content.length > 96000) return
   const e = {
     kind: eventKind,
@@ -142,13 +201,29 @@ export function checkEvent(
 
 export async function readBeacon(e: Event, r: Route): Promise<Beacon | undefined> {
   if (e.tags[0][0] !== 't' || e.tags[0][1] !== r.topic) return
-  const raw = r.secret ? v2.decrypt(e.content, shared(r.secret, e.pubkey)) : e.content
-  const body = parse(raw, 1024)
+  let body
+  try {
+    if (e.content.length > 18000) return
+    const raw = r.secret
+      ? openOnce(r.secret, [domain, 'presence', r.topic, e.pubkey, e.created_at], e.content)
+      : e.content
+    body = parse(raw, 13000)
+  } catch {
+    return
+  }
   if (
-    !exact(body, r.friend ? 'op seq proof' : 'op seq proof key islandId') ||
-    (body.op !== 'here' && body.op !== 'bye') ||
+    !exact(
+      body,
+      r.friend ? 'op seq proof exchange verifyKey' : 'op seq proof exchange verifyKey key islandId',
+    ) ||
+    (body.op !== 'here' && body.op !== 'reply' && body.op !== 'bye') ||
     !positive(body.seq) ||
-    !sized(body.proof, 64)
+    typeof body.exchange !== 'string' ||
+    typeof body.verifyKey !== 'string' ||
+    (body.op === 'bye'
+      ? body.exchange !== '' || body.verifyKey !== ''
+      : !sized(body.exchange, publicBytes) || !sized(body.verifyKey, 1952)) ||
+    !signatureOK(body.proof)
   )
     return
   const { key, islandId } = r.friend ?? body
@@ -157,7 +232,17 @@ export async function readBeacon(e: Event, r: Route): Promise<Beacon | undefined
     !safeId(islandId) ||
     !(await verify(
       key,
-      fields(r, e.pubkey, { key, islandId }, body.op, body.seq, e.created_at, true),
+      fields(
+        r,
+        e.pubkey,
+        { key, islandId },
+        body.op,
+        body.seq,
+        e.created_at,
+        body.exchange,
+        body.verifyKey,
+        true,
+      ),
       body.proof,
     ))
   )
@@ -166,6 +251,8 @@ export async function readBeacon(e: Event, r: Route): Promise<Beacon | undefined
     key,
     islandId,
     pub: e.pubkey,
+    exchange: body.exchange,
+    verifyKey: body.verifyKey,
     op: body.op,
     seq: body.seq,
     topic: r.topic,
@@ -173,15 +260,68 @@ export async function readBeacon(e: Event, r: Route): Promise<Beacon | undefined
   }
 }
 
-export function deliver(secret: Uint8Array, recipient: string, topic: string, packet: Packet, now: number) {
+// Each directed event gets a fresh X-Wing encapsulation. Authenticate its
+// entire ciphertext under the delegated signing key in the verified beacon.
+const directive = (topic: string, from: string, to: string, time: number) => [
+  domain,
+  'direct',
+  topic,
+  from,
+  to,
+  time,
+]
+export function deliver(keys: Keys, recipient: Beacon, packet: Packet, now: number) {
+  const { topic, pub } = recipient
   const raw = JSON.stringify({ domain, topic, ...packet })
-  if (utf8.encode(raw).length > 60000) throw new Error('连接信息过长，请改用手动连接。')
-  const content = v2.encrypt(raw, shared(secret, recipient))
-  return finalizeEvent({ kind: eventKind, created_at: now, tags: [['p', recipient]], content }, secret)
+  if (utf8.encode(raw).length > 55000) throw Error('连接信息过长，请改用手动连接。')
+  const { sharedSecret, cipher } = encapsulate(recipient.exchange)
+  const aad = directive(topic, keys.pub, pub, now)
+  try {
+    const body = sealOnce(sharedSecret, [...aad, cipher], raw)
+    const proof = encode(
+      ml_dsa65.sign(utf8.encode(JSON.stringify([...aad, cipher, body])), keys.auth.secretKey),
+    )
+    const content = JSON.stringify([cipher, body, proof])
+    return finalizeEvent({ kind: eventKind, created_at: now, tags: [['p', pub]], content }, keys.secret)
+  } finally {
+    sharedSecret.fill(0)
+  }
 }
-export function openPacket(e: Event, secret: Uint8Array, sender: Beacon, now: number): Packet | undefined {
-  if (e.pubkey !== sender.pub || e.tags[0][0] !== 'p' || e.tags[0][1] !== getPublicKey(secret)) return
-  const m = parse(v2.decrypt(e.content, shared(secret, sender.pub)), 60000)
+export function openPacket(e: Event, keys: Keys, sender: Beacon, now: number): Packet | undefined {
+  if (
+    e.pubkey !== sender.pub ||
+    e.tags[0][0] !== 'p' ||
+    e.tags[0][1] !== keys.pub ||
+    e.content.length > 96000
+  )
+    return
+  let m
+  try {
+    const tuple = JSON.parse(e.content)
+    if (!Array.isArray(tuple) || tuple.length !== 3) return
+    const [cipher, body, proof] = tuple
+    const aad = directive(sender.topic, sender.pub, keys.pub, e.created_at)
+    if (
+      !sized(cipher, cipherBytes) ||
+      !sized(proof, 3309) ||
+      typeof body !== 'string' ||
+      body.length > 75000 ||
+      !ml_dsa65.verify(
+        decode(proof),
+        utf8.encode(JSON.stringify([...aad, cipher, body])),
+        decode(sender.verifyKey),
+      )
+    )
+      return
+    const shared = decapsulate(cipher, keys.kem.secretKey)
+    try {
+      m = parse(openOnce(shared, [...aad, cipher], body), 55000)
+    } finally {
+      shared.fill(0)
+    }
+  } catch {
+    return
+  }
   if (
     !exact(m, 'domain topic op call deadline data') ||
     m.domain !== domain ||

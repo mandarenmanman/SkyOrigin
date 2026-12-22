@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
 import { createIdentity, nonce, sign, worldId } from '../src/net/protocol.ts'
 import { readSignal } from '../src/net/direct.ts'
 import { Harbor } from '../src/net/harbor.ts'
 import { Finder } from '../src/discovery/finder.ts'
 import { eventKind, liveSeconds, callSeconds } from '../src/discovery/mode.ts'
 import {
+  discoveryKeys,
   announce,
   readBeacon,
   routeFor,
@@ -22,10 +23,10 @@ import { nowSeconds } from '../src/relay/entry.ts'
 const a = await createIdentity('a')
 const b = await createIdentity('b')
 const c = await createIdentity('c')
-const sk = generateSecretKey(),
-  other = generateSecretKey()
-const from = getPublicKey(sk),
-  to = getPublicKey(other)
+const sk = discoveryKeys(),
+  other = discoveryKeys()
+const from = sk.pub,
+  to = other.pub
 const now = nowSeconds()
 const local = await routeFor(a, 'local')
 const known = () => true
@@ -67,6 +68,22 @@ test('本机发现仅接受回环来源，同源且同端口，公共服务只�
   assert.equal(frame('x'.repeat(140000)), undefined)
 })
 
+test('在场补发仍带有经过核验的临时公钥，离线公告仍须双签且不再委托密钥', async () => {
+  const reply = await announce(a, sk, local, 'reply', 2, now)
+  const bye = await announce(a, sk, local, 'bye', 3, now)
+  const active = await readBeacon(checked(reply), local)
+  assert.equal(active.op, 'reply')
+  assert.equal(active.exchange, sk.exchange)
+  assert.equal(active.verifyKey, sk.verifyKey)
+  const stop = await readBeacon(checked(bye), local)
+  assert.equal(stop.op, 'bye')
+  assert.equal(stop.key, a.key)
+  assert.equal(stop.exchange + stop.verifyKey, '')
+  assert.ok(bye.content.length + 4000 < reply.content.length)
+  const invalid = { ...JSON.parse(bye.content), proof: JSON.parse(reply.content).proof }
+  assert.equal(await readBeacon({ ...bye, content: JSON.stringify(invalid) }, local), undefined)
+})
+
 test('签名在线消息限定时间、临时公钥、主题与唯一标签，不能用中继身份代签岛主', async () => {
   const e = await announce(a, sk, local, 'here', 1, now)
   assert.equal((await readBeacon(checked(e), local)).key, a.key)
@@ -100,7 +117,7 @@ test('签名在线消息限定时间、临时公钥、主题与唯一标签，�
       created_at: now,
       content: JSON.stringify({ ...JSON.parse(e.content), op: 'bye' }),
     },
-    sk,
+    sk.secret,
   )
   assert.equal(await readBeacon(moved, local), undefined)
 })
@@ -112,7 +129,7 @@ test('已登记朋友互选同一主题，旁人无权替换身份，公开事�
   assert.notEqual(left.topic, (await routeFor(a, 'friends', c)).topic)
   assert.notEqual(left.topic, local.topic)
   const e = await announce(a, sk, left, 'here', 8, now)
-  assert.deepEqual(Object.keys(JSON.parse(e.content)).sort(), ['op', 'proof', 'seq'])
+  assert.ok(!e.content.includes('proof') && !e.content.includes(a.issuer))
   assert.ok(!e.content.includes(a.key) && !e.content.includes(b.key))
   assert.equal((await readBeacon(checked(e, now, right), right)).key, a.key)
   assert.equal(await readBeacon(e, { ...right, friend: c }), undefined)
@@ -137,10 +154,11 @@ test('邀请码用加密身份消息，生成者和加入者相互验证，两�
     await assert.rejects(routeFor(a, 'invite', undefined, bad))
 })
 
-test('加密协商须核对目标、在场身份、时限和主题。非协商消息不能携带地址', () => {
-  const peer = { ...a, pub: from, topic: local.topic }
+test('加密协商须核对目标、在场身份、时限和主题。非协商消息不能携带地址', async () => {
+  const peer = await readBeacon(await announce(a, sk, local, 'here', 1, now), local)
+  const destination = await readBeacon(await announce(b, other, local, 'here', 1, now), local)
   const packet = { op: 'request', call: nonce(), deadline: now + callSeconds, data: '' }
-  const e = deliver(sk, to, local.topic, packet, now)
+  const e = deliver(sk, destination, packet, now)
   assert.ok(checked(e))
   assert.equal(
     checkEvent(e, now, to, new Set(), () => false),
@@ -159,13 +177,13 @@ test('加密协商须核对目标、在场身份、时限和主题。非协商�
     { deadline: now + 999 },
   ])
     assert.equal(
-      openPacket(deliver(sk, to, local.topic, { ...packet, ...bad }, now), other, peer, now),
+      openPacket(deliver(sk, destination, { ...packet, ...bad }, now), other, peer, now),
       undefined,
     )
   for (const mode of ['turn', 'turn-only']) {
     for (const op of ['request', 'accept']) {
       const intent = { ...packet, op, data: mode }
-      assert.deepEqual(openPacket(deliver(sk, to, local.topic, intent, now), other, peer, now), intent)
+      assert.deepEqual(openPacket(deliver(sk, destination, intent, now), other, peer, now), intent)
     }
     for (const bad of [
       { op: 'cancel', data: mode },
@@ -173,22 +191,22 @@ test('加密协商须核对目标、在场身份、时限和主题。非协商�
       { op: 'accept', data: JSON.stringify({ mode }) },
     ]) {
       assert.equal(
-        openPacket(deliver(sk, to, local.topic, { ...packet, ...bad }, now), other, peer, now),
+        openPacket(deliver(sk, destination, { ...packet, ...bad }, now), other, peer, now),
         undefined,
       )
     }
   }
   const signal = { ...packet, op: 'answer', data: 'a=candidate: private.local' }
-  const out = deliver(sk, to, local.topic, signal, now)
+  const out = deliver(sk, destination, signal, now)
   assert.ok(!out.content.includes('private.local'))
   assert.deepEqual(openPacket(out, other, peer, now), signal)
-  assert.throws(() => deliver(sk, to, local.topic, { ...signal, data: 'x'.repeat(64000) }, now))
+  assert.throws(() => deliver(sk, destination, { ...signal, data: 'x'.repeat(64000) }, now))
 })
 
 test('地址探测和 TURN 分别授权。文件及普通发现拒绝 relay，仅中转拒绝所有直连候选', async () => {
   async function input(type) {
     const m = {
-      protocol: 'SkyOrigin/0.1',
+      protocol: 'SkyOrigin/0.2',
       worldId,
       type: 'answer',
       key: a.key,

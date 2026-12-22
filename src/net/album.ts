@@ -29,13 +29,16 @@ export class Viewer {
   private link: Direct
   private update: () => void
   private token = 0
+  private visible: (key: string, hash: string) => boolean
   private via?: { owner: Member; token: string; signature: string }
   constructor(
     me: Identity,
     link: Direct,
     update: () => void,
     via?: { owner: Member; token: string; signature: string },
+    visible: (key: string, hash: string) => boolean = () => false,
   ) {
+    this.visible = visible
     this.via = via
     this.peer = via?.owner ?? link.other!
     this.key = 'album:' + me.key + ':' + this.peer.key
@@ -77,7 +80,7 @@ export class Viewer {
     if (!cache || cache.conflict || this.waiting || !cache.index.items.some((t) => t[0] === id)) return
     this.cancel()
     this.selected = id
-    if (cache.files[id]) return this.update()
+    if (!this.visible(this.peer.key, id) || cache.files[id]) return this.update()
     if (this.via && cache.index.signature !== this.via.signature) {
       this.error = '这份代管目录已过期，请向原岛主取图。'
       return this.update()
@@ -115,6 +118,10 @@ export class Viewer {
       } else if (this.transfer && m.op === 'chunk') {
         const result = await this.transfer.receive(m)
         if (!result || this.token !== token || !this.cache || this.cache.index !== this.transfer.index) return
+        if (!this.visible(this.peer.key, this.transfer.id)) {
+          this.cancel()
+          return this.update()
+        }
         const files = this.cache.files
         files[this.transfer.id] = result
         while (Object.keys(files).length > 6) delete files[Object.keys(files)[0]]

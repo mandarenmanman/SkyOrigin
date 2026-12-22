@@ -1,3 +1,4 @@
+import { validBook, type Freight } from './trade/model.ts'
 import type { Decor } from './decor.ts'
 import { safeId } from './ids.ts'
 export { safeId }
@@ -77,6 +78,7 @@ export interface Island {
   roads: Plan[]
   dispatch: Dispatch | null
   delivered: Record<City, number>
+  freight?: Freight
   wallet?: Wallet
   duty?: DutyState
   stall?: Stall
@@ -128,7 +130,7 @@ export function fresh(): Island {
     planted: false,
   }
 }
-export const storageKey = 'skyorigin.home.v1'
+export const storageKey = 'skyorigin.home.pq1'
 export function restore(raw: string | null): Island {
   if (!raw) return fresh()
   const s = JSON.parse(raw) as Island
@@ -179,6 +181,7 @@ export function restore(raw: string | null): Island {
     !Number.isFinite(s.harvestedAt) ||
     ![s.signature, s.blessing, s.draft].every((t) => typeof t === 'string') ||
     !Array.isArray(s.notes) ||
+    (s.freight !== undefined && !validBook(s.freight)) ||
     (s.wallet !== undefined && (!s.wallet || typeof s.wallet !== 'object' || Array.isArray(s.wallet))) ||
     !s.notes.every(
       (p) =>

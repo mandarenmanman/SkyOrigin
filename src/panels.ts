@@ -3,7 +3,8 @@ import { chip, row, button as btn, group, hint, esc, icon, item } from './ui'
 import { type Island, type Role, kinds, people, roles, objective, pages, clock, room } from './state'
 import { planning, treePane, canalPane } from './planning'
 import { validPlan } from './routes'
-import { activeWorld } from './world/registry'
+import { dockPane } from './port/dock'
+import { title as safeTitle, prose } from './port/reading'
 import type { Photo } from './photos'
 export type Pane = { title: string; body: string; back?: string; wide?: boolean }
 const lead = (name: string, title: string, description: string) =>
@@ -177,7 +178,11 @@ export function panel(view: string, s: Island): Pane {
           '<p>书目共 ' +
           books.length +
           ' 页，迁移后保留原有的公开设置。请选择接收书目的阁楼。</p>' +
-          (books.length ? '<blockquote>' + books.map((p) => esc(p.title)).join('、') + '</blockquote>' : '') +
+          (books.length
+            ? '<blockquote>' +
+              books.map((p) => (p.source ? safeTitle(p.title, p.source.owner) : esc(p.title))).join('、') +
+              '</blockquote>'
+            : '') +
           loftPicker(s, 'destination', '迁入', 'home', loft.id) +
           btn('dismantle:' + arg, '确认迁移并收起', 'danger'),
       }
@@ -189,32 +194,7 @@ export function panel(view: string, s: Island): Pane {
     case 'plan':
       return planning(s, validPlan(arg) ? arg : 'detour')
     case 'dock':
-      return {
-        title: '云港',
-        body:
-          row('find:home', '自动发现好友', '本机双开，或通过公共中继寻找朋友。', item('compass')) +
-          row('net:chart', '航图 · 好友联机', '查看连接、交换文件或拜访好友。', item('island')) +
-          row(
-            'world:home',
-            activeWorld() ? '本世界 · 六个泊位' : '受邀小世界',
-            activeWorld() ? '查看邀请关系或返回练习岛。' : '一起创世、签署邀请、进入新世界。',
-            item('island'),
-          ) +
-          row('jade:list', '我的玉牌', '签发、转赠、求助与签收。', item('jade')) +
-          row('shop:home', '桂婶的面包铺', '店铺备货，出示或转赠麦穗印。', item('bread')) +
-          lead(
-            'wood',
-            '送木船正在返航',
-            '再过 ' +
-              (60 - (Math.floor(s.seconds) % 60)) +
-              ' 分钟，船上会送来 ' +
-              (s.roots.includes('ridge') ? 4 : 3) +
-              ' 份木材。',
-          ) +
-          row('plan:detour', '水域岛运粮图', '试走两条粮道，送小麦到磨坊。', item('wheat')) +
-          row('story', '两只碗', '重温在听雨岛借宿的那一夜。', item('jade')) +
-          row('album', '岛屿明信片', '收好沿途风景。', item('island')),
-      }
+      return dockPane(s)
     case 'people':
       return {
         title: '岛上居民',
@@ -321,7 +301,11 @@ export function panel(view: string, s: Island): Pane {
             .map((p) =>
               row(
                 (guest ? 'read:' : 'note:') + p.id,
-                guest && p.source ? '岛主推荐' : esc(p.source?.withdrawn ? '原作者已撤回' : p.title),
+                guest && p.source
+                  ? '岛主推荐'
+                  : p.source
+                    ? safeTitle(p.source.withdrawn ? '原作者已撤回' : p.title, p.source.owner)
+                    : esc(p.title),
                 guest
                   ? p.source
                     ? esc(p.source.blurb || '查看出处')
@@ -364,7 +348,9 @@ export function panel(view: string, s: Island): Pane {
               '<p class="prose">' +
               esc(src.blurb || '岛主推荐你读一读这页书。') +
               '</p>' +
-              hint('推荐者 · ' + esc(s.name) + ' 岛主<br>原作者公钥 · ' + esc(src.owner.slice(0, 8)) + '…') +
+              hint(
+                '推荐者 · ' + esc(s.name) + ' 岛主<br>原作者身份指纹 · ' + esc(src.owner.slice(0, 8)) + '…',
+              ) +
               hint('原文由作者提供，来访者需另行申请访问。'),
           }
         return {
@@ -372,12 +358,21 @@ export function panel(view: string, s: Island): Pane {
           back: shelf('library', loft),
           body:
             '<h3 class="page-title">' +
-            esc(src.withdrawn ? '原作者已撤回' : p.title) +
+            safeTitle(src.withdrawn ? '原作者已撤回' : p.title, src.owner) +
             '</h3>' +
-            hint('原作 · ' + esc(src.name) + ' 岛主　' + new Date(src.at).toLocaleString('zh-CN') + ' 同步') +
+            hint(
+              '原作 · ' +
+                safeTitle(src.name, src.owner) +
+                ' 岛主　' +
+                new Date(src.at).toLocaleString('zh-CN') +
+                ' 同步',
+            ) +
             (src.withdrawn
               ? ''
-              : '<p class="prose">' + esc(p.text) + '</p>' + btn('reflect:' + p.id, '写下感悟', 'alt')) +
+              : '<div class="prose">' +
+                prose(p.text, src.owner) +
+                '</div>' +
+                btn('reflect:' + p.id, '写下感悟', 'alt')) +
             (s.lofts.length > 1 ? loftPicker(s, 'loft', '放入阁楼', loft) : '') +
             field('我的推荐语', 'blurb', src.blurb, 160, '例如，照着做过，值得一试。', true) +
             (src.withdrawn ? '' : check('public', '公开推荐语与出处', p.published)) +
@@ -437,7 +432,7 @@ export function panel(view: string, s: Island): Pane {
           toggle('motion', '自然动效', '落花、飞鸟与流水', icon('sun'), s.motion) +
           row('fullscreen', '切换全屏', '', icon('fit')) +
           row('help', '操作说明', '单岛生活与好友联机', icon('help')) +
-          hint('天空之城 · SkyOrigin　v0.5.2　存档保存在当前浏览器。'),
+          hint('天空之城 · SkyOrigin　v0.7.4　新身份和存档保存在当前浏览器，与旧版分开。'),
       }
     case 'help':
       return {

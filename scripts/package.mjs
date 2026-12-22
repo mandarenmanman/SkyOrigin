@@ -1,3 +1,4 @@
+import { build } from 'esbuild'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile, copyFile, mkdir } from 'node:fs/promises'
@@ -10,14 +11,33 @@ const { version, scripts, dependencies } = JSON.parse(
 )
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Unsupported package version')
 const zip = 'SkyOrigin-v' + version + '.zip'
-const packages = ['nostr-tools', '@noble/ciphers', '@noble/curves', '@noble/hashes', '@scure/base']
-const notices = await Promise.all(
-  packages.map(async (name) => {
-    const dir = new URL('../node_modules/' + name + '/', import.meta.url)
-    const pkg = JSON.parse(await readFile(new URL('package.json', dir), 'utf8'))
-    return name + ' ' + pkg.version + '\n\n' + (await readFile(new URL('LICENSE', dir), 'utf8')).trim()
-  }),
-)
+// Include all versions, including the Nostr adapter's nested dependencies.
+const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'))
+const notices = []
+const seen = new Set()
+for (const [path, spec] of Object.entries(lock.packages)) {
+  const name = path.split('node_modules/').at(-1)
+  if (
+    ![
+      'nostr-tools',
+      '@noble/ciphers',
+      '@noble/curves',
+      '@noble/hashes',
+      '@noble/post-quantum',
+      '@scure/base',
+    ].includes(name)
+  )
+    continue
+  const id = name + ' ' + spec.version
+  if (seen.has(id)) continue
+  const dir = new URL('../' + path + '/', import.meta.url)
+  const pkg = JSON.parse(await readFile(new URL('package.json', dir), 'utf8'))
+  if (pkg.name !== name || pkg.version !== spec.version) throw Error('Check dependency ' + id)
+  notices.push(id + '\n\n' + (await readFile(new URL('LICENSE', dir), 'utf8')).trim())
+  seen.add(id)
+}
+if (!seen.has('@noble/post-quantum ' + dependencies['@noble/post-quantum']))
+  throw Error('Missing PQ dependency')
 await writeFile(join(dist, 'THIRD_PARTY_NOTICES.txt'), notices.join('\n\n--------\n\n') + '\n')
 const files = ['index.html', 'reader.html', 'START_HERE.txt', 'THIRD_PARTY_NOTICES.txt']
 for (const file of files) {
@@ -64,16 +84,7 @@ const library = [
   'websocket',
 ]
 const runtime = [
-  'relay/start.mjs',
-  'relay/server.mjs',
   'relay/README.md',
-  'src/ids.ts',
-  'src/net/direct.ts',
-  'src/net/turn.ts',
-  'src/net/protocol.ts',
-  'src/net/metrics.ts',
-  'src/relay/entry.ts',
-  'src/relay/wire.ts',
   ...[
     'LICENSE',
     'package.json',
@@ -88,6 +99,20 @@ for (const name of runtime) {
   await mkdir(dirname(output), { recursive: true })
   await copyFile(join(root, name), output)
 }
+// Bundle the same identity, X-Wing and stream code as the game. Node uses
+// the pinned local copy of ws, so a clean offline install needs no registry.
+await build({
+  entryPoints: [join(root, 'relay/start.mjs')],
+  outfile: join(staging, 'relay/start.mjs'),
+  bundle: true,
+  platform: 'node',
+  target: 'node24',
+  format: 'esm',
+  external: ['ws'],
+  legalComments: 'inline',
+})
+await copyFile(join(dist, 'THIRD_PARTY_NOTICES.txt'), join(staging, 'THIRD_PARTY_NOTICES.txt'))
+runtime.push('relay/start.mjs', 'THIRD_PARTY_NOTICES.txt')
 const manifest = {
   name: 'skyorigin-relay',
   version,

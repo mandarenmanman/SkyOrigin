@@ -1,5 +1,6 @@
 import { exact, nonce, parse, sign, worldId, type Data, type Identity } from '../net/protocol.ts'
-import { checkHello, limit, loginFields, type Hello } from './wire.ts'
+import { Handshake, frameLimit } from '../net/secure.ts'
+import { checkHello, greeting, limit, loginFields, type Hello } from './wire.ts'
 import { validNode, type NodeInfo } from './entry.ts'
 import type { Metrics } from '../net/metrics.ts'
 
@@ -11,6 +12,7 @@ type Events = {
 export class Session {
   private totals: Metrics['signal']
   readonly node: NodeInfo
+  private exchange = new Handshake()
   private socket: WebSocket
   private client = nonce()
   private phase: 'probe' | 'login' | 'ready' | 'closed' = 'probe'
@@ -25,13 +27,14 @@ export class Session {
     return this.phase === 'ready'
   }
   constructor(node: NodeInfo, me: Identity, events: Events, metrics: Metrics) {
-    if (!validNode(node)) throw new Error('请先核对中继地址与公钥。')
+    if (!validNode(node)) throw new Error('请先核对中继地址与身份指纹。')
     this.totals = metrics.signal
     this.totals.attempted++
     this.me = me
     this.node = node
     this.events = events
     const socket = (this.socket = new WebSocket(node.url))
+    socket.binaryType = 'arraybuffer'
     this.deadline = window.setTimeout(() => this.fail('核对节点超时'), 8000)
     socket.onopen = () => {
       if (this.phase === 'probe') this.send({ op: 'probe', client: this.client })
@@ -39,14 +42,21 @@ export class Session {
     let work = Promise.resolve(),
       queued = 0
     socket.onmessage = (e) => {
-      if (typeof e.data !== 'string' || e.data.length > limit || ++queued > 12)
+      const text = typeof e.data === 'string'
+      if (
+        (text ? e.data.length > 12288 : !(e.data instanceof ArrayBuffer) || e.data.byteLength > frameLimit) ||
+        ++queued > 12
+      )
         return this.fail('中继响应不合规')
       this.totals.received++
-      this.totals.receivedBytes += new TextEncoder().encode(e.data).length
+      this.totals.receivedBytes += text ? new TextEncoder().encode(e.data).length : e.data.byteLength
       work = work
         .then(async () => {
           queued--
-          if (this.phase !== 'closed') await this.receive(parse(e.data, limit))
+          if (this.closed()) return
+          if (text !== (this.phase === 'probe')) throw Error()
+          const raw = text ? e.data : this.exchange.stream!.decode(new Uint8Array(e.data))
+          if (raw !== undefined) await this.receive(parse(raw, limit))
         })
         .catch(() => this.fail('中继响应无法核验'))
     }
@@ -66,13 +76,16 @@ export class Session {
       )
     if (this.phase === 'probe') {
       const { me, node, client } = this
-      if (!(await checkHello(m, node.id, client))) return this.fail('节点公钥不符，未提交玩家身份')
+      if (!(await checkHello(m, node.id, client))) return this.fail('节点指纹不符，未提交玩家身份')
       const h = m as Hello
-      const signature = await sign(me, loginFields(node.id, client, h.salt, worldId, me))
+      if (this.closed()) return
+      const cipher = this.exchange.respond(h.exchange, greeting(h), limit + 64)
+      const signature = await sign(me, loginFields(node.id, client, h.salt, worldId, me, h.exchange, cipher))
       if (this.closed()) return
       this.ttl = h.ttl
       this.capacity = h.capacity
       this.latency = Math.round(performance.now() - this.started)
+      if (!this.send({ op: 'establish', cipher })) return
       this.phase = 'login'
       this.send({ op: 'login', world: worldId, islandId: me.islandId, key: me.key, signature })
     } else if (this.phase === 'login') {
@@ -96,9 +109,18 @@ export class Session {
         this.socket.readyState === WebSocket.OPEN &&
         this.socket.bufferedAmount < limit * 2
       ) {
-        this.socket.send(raw)
-        this.totals.sent++
-        this.totals.sentBytes += bytes
+        if (this.phase === 'probe') {
+          if (!['probe', 'establish'].includes(String((data as Data).op))) return false
+          this.socket.send(raw)
+          this.totals.sent++
+          this.totals.sentBytes += bytes
+        } else {
+          for (const frame of this.exchange.stream!.encode(raw)) {
+            this.socket.send(frame)
+            this.totals.sent++
+            this.totals.sentBytes += frame.byteLength
+          }
+        }
         const op = (data as Data).op
         if (op === 'probe') this.totals.probed++
         if (op === 'listen') this.totals.registrations++
@@ -121,6 +143,7 @@ export class Session {
     if (this.closed()) return
     this.phase = 'closed'
     clearTimeout(this.deadline)
+    this.exchange.close()
     this.socket.close()
   }
 }

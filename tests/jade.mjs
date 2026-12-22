@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 async function waitStep(p, step) {
   await p.page.waitForFunction(
     (op) =>
-      Object.values(JSON.parse(localStorage.getItem('skyorigin.home.v1')).wallet ?? {}).some(
+      Object.values(JSON.parse(localStorage.getItem('skyorigin.home.pq1')).wallet ?? {}).some(
         (e) => e.chain.steps.at(-1).op === op,
       ),
     step,

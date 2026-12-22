@@ -4,7 +4,7 @@ const actors = []
 const till = (p, party, op, n) =>
   p.page.waitForFunction(
     ([party, op, n]) => {
-      const s = JSON.parse(localStorage.getItem('skyorigin.home.v1'))
+      const s = JSON.parse(localStorage.getItem('skyorigin.home.pq1'))
       const store = party === 'shop' ? s.stall?.orders : s.stamps
       return (
         Object.values(store ?? {}).filter((r) => (r.entry ?? r).chain.steps.at(-1).op === op).length === n
@@ -45,7 +45,7 @@ try {
   actors.push(host, wood, boat)
   // A test-only initial endowment. The separate eight-seal story simulates production/meals.
   await host.page.evaluate(() => {
-    const key = 'skyorigin.home.v1'
+    const key = 'skyorigin.home.pq1'
     const s = JSON.parse(localStorage.getItem(key))
     s.stock.bread = 120
     localStorage.setItem(key, JSON.stringify(s))
@@ -111,14 +111,13 @@ try {
     let seq = 0
     const send = RTCDataChannel.prototype.send
     RTCDataChannel.prototype.send = function (text) {
-      const m = JSON.parse(text)
+      const m = window.lastAppPacket
       if (m.type === 'shop/1' && m.op === 'basket') {
         if (m.offset === 0) seq++
         if (seq === 2) {
-          window.framesToRepeat ??= []
-          window.framesToRepeat.push(() => send.call(this, text))
+          window.heldParts = (window.heldParts ?? 0) + 1
           if (m.offset + 12288 >= m.size) {
-            window.releaseLast = window.framesToRepeat.at(-1)
+            window.releaseLast = () => send.call(this, text)
             return
           }
         }
@@ -126,15 +125,41 @@ try {
       return send.call(this, text)
     }
   })
-  const second = await select(boat, 5)
+  await select(boat, 5)
   await host.page.waitForFunction(() => window.releaseLast != null)
-  assert.ok(await host.page.evaluate(() => window.framesToRepeat.length > 1))
+  assert.ok(await host.page.evaluate(() => window.heldParts > 1))
   assert.equal((await host.saved()).stall.stock, 40)
   assert.equal((await boat.saved()).stock.bread, 3)
   await host.page.evaluate(() => window.releaseLast())
   await till(boat, 'bag', 'deliver', 5)
   assert.equal((await boat.saved()).stock.bread, 53)
-  await host.page.evaluate(() => window.framesToRepeat.forEach((f) => f()))
+  // A transport record is single-use. A new authenticated connection
+  // resends the saved delivery using fresh keys and fresh sequence numbers.
+  await host.click('shop:back')
+  await host.close()
+  await host.net()
+  const count = await host.page.evaluate(() => window.transcript.filter((m) => m.op === 'basket').length)
+  await boat.page.reload()
+  await boat.settle()
+  await boat.net()
+  await host.page.getByText(/0 座直连/).waitFor()
+  await pair(host, boat)
+  await host.page.waitForFunction((n) => window.transcript.filter((m) => m.op === 'basket').length > n, count)
+  await host.click('shop:home')
+  await host.click('shop:leave')
+  await host.click('shop:watch')
+  await boat.click('shop:home')
+  // The batch is indexed by its first canonical ticket on reload. The UI
+  // selection order before signing can differ from this canonical order.
+  const batch = boat.$('[data-do^="shop:ticket:"]:visible').filter({ hasText: '5 张合领' })
+  await batch.waitFor()
+  assert.equal(await batch.count(), 1)
+  const second = (await batch.getAttribute('data-do')).slice('shop:ticket:'.length)
+  const listed = Object.keys((await boat.saved()).stamps)
+  assert.equal(listed.length, 5)
+  assert.ok(listed.includes(second))
+  await batch.click()
+  assert.equal((await boat.saved()).stock.bread, 53)
   await host.page.getByText(/待签收 50/).waitFor()
   await host.page.getByText(/待签收 5 张 · 已核销 3 张/).waitFor()
   await host.capture('basket-watch')
@@ -155,7 +180,7 @@ try {
   await boat.page.evaluate(() => {
     const send = RTCDataChannel.prototype.send
     RTCDataChannel.prototype.send = function (text) {
-      if (JSON.parse(text).op === 'basket') return
+      if (window.lastAppPacket?.op === 'basket') return
       return send.call(this, text)
     }
   })

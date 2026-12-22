@@ -214,7 +214,7 @@ function book(h: Harbor, st: Stall, away: boolean): Pane {
             : row('shop:record:' + id, title, body, item('scroll'))
         })
         .join('') || hint('还没有签发过麦穗印。')) +
-      (!away ? hint('本岛桂婶公钥') + '<code class="fingerprint">' + st.license.baker + '</code>' : ''),
+      (!away ? hint('本岛桂婶身份指纹') + '<code class="fingerprint">' + st.license.baker + '</code>' : ''),
   }
 }
 const value = (id: string) => document.querySelector<HTMLInputElement>('#' + id)!.value.trim()
@@ -505,7 +505,7 @@ export async function shopPane(h: Harbor, screen: string): Promise<Pane> {
             (m) => '<p>' + labels[m.op] + ' · ' + (m.from === l.baker ? '桂婶' : known(h, m.from)) + '</p>',
           )
           .join('') +
-        hint('签发人公钥') +
+        hint('签发人身份指纹') +
         '<code class="fingerprint">' +
         l.baker +
         '</code>',

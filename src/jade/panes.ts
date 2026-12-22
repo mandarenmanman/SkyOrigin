@@ -1,3 +1,4 @@
+import { title as safeTitle, prose } from '../port/reading'
 import type { Island } from '../state'
 import type { Pane } from '../panels'
 import { button as btn, row, group, hint, esc, item } from '../ui'
@@ -57,7 +58,7 @@ const attachment = (chain: Chain, label: string) =>
   '</a>'
 const original = (c: Chain) =>
   '<blockquote>' +
-  esc(c.steps[0].text) +
+  prose(c.steps[0].text, c.steps[0].from) +
   (c.steps[0].amount ? '<br>约定交付 ' + c.steps[0].amount + ' 个面包' : '') +
   '</blockquote>'
 function statusLine(c: Chain, key: string) {
@@ -85,7 +86,7 @@ function summary(
         (delivery.amount ? ' · 面包 ' + delivery.amount + ' 个' : '') +
         '</h3>' +
         '<p class="prose">' +
-        esc(delivery.text) +
+        prose(delivery.text, delivery.from) +
         '</p>'
       : hint('只含签收与核销凭证，不能据此判断交付内容或数量。')) +
     hint('不含原始承诺、转赠经历、求助和异议正文。此凭证不赋予领取物资的权利。')
@@ -121,7 +122,7 @@ function wallet(h: Harbor): Pane {
       const status = e.conflict ? '凭证冲突 · 已暂停' : statusLine(c, h.me.key)
       return row(
         card(id),
-        esc(c.steps[0].text.slice(0, 38)),
+        safeTitle(c.steps[0].text.slice(0, 38), c.steps[0].from),
         (c.issuer === h.me.key ? '我签发的' : '收到的') + ' · ' + status,
         item('jade'),
       )
@@ -171,7 +172,12 @@ export async function jadePane(h: Harbor, s: Island, screen: string): Promise<[s
   if (action === 'issue' || action === 'send') {
     const target = h.chart.members.get(id)
     const online = h.peers.get(id)?.link.features.includes('jade/1')
-    if (!target || target.key === key || !(online ?? h.chart.cards.get(id)?.services.includes('jade/1')))
+    if (
+      !target ||
+      h.logbook.blocked.has(target.key) ||
+      target.key === key ||
+      !(online ?? h.chart.cards.get(id)?.services.includes('jade/1'))
+    )
       throw new Error('尚未确认收牌人支持玉牌。')
     if (action === 'issue')
       return [
@@ -296,7 +302,9 @@ export async function jadePane(h: Harbor, s: Island, screen: string): Promise<[s
         back: card(id),
         body:
           original(c) +
-          (recent && recent !== state.original ? '<p class="prose">' + esc(recent.text) + '</p>' : '') +
+          (recent && recent !== state.original
+            ? '<p class="prose">' + prose(recent.text, recent.from) + '</p>'
+            : '') +
           hint('签发人 ' + keyName(h, c.issuer) + '　持有人 ' + keyName(h, state.holder)) +
           (op === 'pass'
             ? contacts.length
@@ -345,7 +353,7 @@ export async function jadePane(h: Harbor, s: Island, screen: string): Promise<[s
         keyName(h, st.from) +
         '</summary>' +
         '<p class="prose">' +
-        esc(st.text) +
+        prose(st.text, st.from) +
         '</p><small>交给 ' +
         keyName(h, st.to) +
         (st.amount ? ' · 面包 ' + st.amount : '') +
@@ -365,7 +373,7 @@ export async function jadePane(h: Harbor, s: Island, screen: string): Promise<[s
         original(c) +
         hint('签发人 ' + keyName(h, c.issuer) + '<br>当前持有人 ' + keyName(h, state.holder)) +
         (recent && recent !== state.original
-          ? '<p class="prose">' + labels[recent.op] + ' · ' + esc(recent.text) + '</p>'
+          ? '<p class="prose">' + labels[recent.op] + ' · ' + prose(recent.text, recent.from) + '</p>'
           : '') +
         (permitted.length
           ? group(

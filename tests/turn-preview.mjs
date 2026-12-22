@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { launchPreview } from '../scripts/turn-preview.mjs'
 import { player, finish } from './peers.mjs'
+import { reviewImage } from './peers.mjs'
 
 const live = process.env.SKY_TURN_PREVIEW
 if (live) assert.match(live, /^http:\/\/127\.0\.0\.1:\d+\/\?turn=1$/)
@@ -105,6 +106,7 @@ try {
   if (!live) {
     await b.click('net:peer:' + a.id)
     await b.click('net:list:' + a.id)
+    await reviewImage(b)
     await b.$('.fullphoto').waitFor()
     await b.$('.fullphoto').evaluate((el) => el.decode())
     assert.match(await b.text(), /寄给朋友/)

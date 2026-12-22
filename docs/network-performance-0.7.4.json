@@ -1,0 +1,1147 @@
+{
+  "recordedAt": "2026-12-22T08:21:48.543Z",
+  "trials": 7,
+  "pings": 10,
+  "browsers": [
+    "159.0.4402.55",
+    "159.0.8154.110"
+  ],
+  "archives": {
+    "0.7.0": "3fdfddd9567ed8ebaa889c0c9cbdc29b86ab570b0a239ecf71fc48df0554b84d",
+    "0.7.4": "1ec88d60e8fa4476817021bac28666bb04620fda53ba6db6f42423051214ecb6"
+  },
+  "summary": [
+    {
+      "v": "0.7.0",
+      "mode": "direct",
+      "runs": 7,
+      "connectMs": 271,
+      "handshakeMs": 2,
+      "rttMs": 3,
+      "p95Ms": 8,
+      "grantMs": 30,
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.0",
+      "mode": "turn",
+      "runs": 7,
+      "connectMs": 432,
+      "handshakeMs": 2,
+      "rttMs": 3,
+      "p95Ms": 8,
+      "grantMs": 30,
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.4",
+      "mode": "direct",
+      "runs": 7,
+      "connectMs": 307,
+      "handshakeMs": 18,
+      "rttMs": 3,
+      "p95Ms": 9,
+      "grantMs": 36,
+      "dataBytes": 18078,
+      "signalBytes": 100591
+    },
+    {
+      "v": "0.7.4",
+      "mode": "turn",
+      "runs": 7,
+      "connectMs": 485,
+      "handshakeMs": 18,
+      "rttMs": 4,
+      "p95Ms": 10,
+      "grantMs": 34,
+      "dataBytes": 18078,
+      "signalBytes": 100599
+    }
+  ],
+  "samples": [
+    {
+      "v": "0.7.0",
+      "mode": "direct",
+      "connection": 1332,
+      "grant": 30,
+      "rtt": [
+        5,
+        8,
+        3,
+        5,
+        2,
+        2,
+        3,
+        4,
+        2,
+        6
+      ],
+      "paths": [
+        [
+          "host",
+          "host",
+          "udp"
+        ],
+        [
+          "host",
+          "host",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        2,
+        4
+      ],
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.4",
+      "mode": "direct",
+      "connection": 316,
+      "grant": 32,
+      "rtt": [
+        3,
+        3,
+        3,
+        3,
+        5,
+        3,
+        7,
+        4,
+        5,
+        5
+      ],
+      "paths": [
+        [
+          "host",
+          "host",
+          "udp"
+        ],
+        [
+          "host",
+          "host",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        19,
+        18
+      ],
+      "dataBytes": 18078,
+      "signalBytes": 100592
+    },
+    {
+      "v": "0.7.0",
+      "mode": "turn",
+      "connection": 432,
+      "grant": 31,
+      "rtt": [
+        3,
+        2,
+        2,
+        2,
+        4,
+        6,
+        3,
+        3,
+        2,
+        2
+      ],
+      "paths": [
+        [
+          "relay",
+          "relay",
+          "udp"
+        ],
+        [
+          "relay",
+          "relay",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        3,
+        2
+      ],
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.4",
+      "mode": "turn",
+      "connection": 521,
+      "grant": 33,
+      "rtt": [
+        3,
+        5,
+        3,
+        3,
+        4,
+        3,
+        7,
+        3,
+        4,
+        4
+      ],
+      "paths": [
+        [
+          "relay",
+          "relay",
+          "udp"
+        ],
+        [
+          "relay",
+          "relay",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        20,
+        21
+      ],
+      "dataBytes": 18078,
+      "signalBytes": 100600
+    },
+    {
+      "v": "0.7.4",
+      "mode": "direct",
+      "connection": 307,
+      "grant": 40,
+      "rtt": [
+        2,
+        8,
+        9,
+        3,
+        3,
+        3,
+        3,
+        2,
+        3,
+        2
+      ],
+      "paths": [
+        [
+          "host",
+          "host",
+          "udp"
+        ],
+        [
+          "host",
+          "host",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        17,
+        16
+      ],
+      "dataBytes": 18078,
+      "signalBytes": 100589
+    },
+    {
+      "v": "0.7.0",
+      "mode": "direct",
+      "connection": 254,
+      "grant": 29,
+      "rtt": [
+        2,
+        2,
+        3,
+        6,
+        2,
+        1,
+        3,
+        2,
+        7,
+        2
+      ],
+      "paths": [
+        [
+          "host",
+          "host",
+          "udp"
+        ],
+        [
+          "host",
+          "host",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        3,
+        2
+      ],
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.4",
+      "mode": "turn",
+      "connection": 485,
+      "grant": 37,
+      "rtt": [
+        3,
+        5,
+        8,
+        3,
+        2,
+        4,
+        10,
+        4,
+        8,
+        10
+      ],
+      "paths": [
+        [
+          "relay",
+          "relay",
+          "udp"
+        ],
+        [
+          "relay",
+          "relay",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        17,
+        18
+      ],
+      "dataBytes": 18078,
+      "signalBytes": 100600
+    },
+    {
+      "v": "0.7.0",
+      "mode": "turn",
+      "connection": 430,
+      "grant": 37,
+      "rtt": [
+        3,
+        3,
+        2,
+        3,
+        2,
+        2,
+        3,
+        2,
+        2,
+        3
+      ],
+      "paths": [
+        [
+          "relay",
+          "relay",
+          "udp"
+        ],
+        [
+          "relay",
+          "relay",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        2,
+        2
+      ],
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.0",
+      "mode": "direct",
+      "connection": 274,
+      "grant": 27,
+      "rtt": [
+        4,
+        4,
+        5,
+        8,
+        2,
+        4,
+        3,
+        2,
+        2,
+        2
+      ],
+      "paths": [
+        [
+          "host",
+          "host",
+          "udp"
+        ],
+        [
+          "host",
+          "host",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        2,
+        2
+      ],
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.4",
+      "mode": "direct",
+      "connection": 294,
+      "grant": 41,
+      "rtt": [
+        2,
+        9,
+        5,
+        4,
+        2,
+        2,
+        7,
+        5,
+        5,
+        2
+      ],
+      "paths": [
+        [
+          "host",
+          "host",
+          "udp"
+        ],
+        [
+          "host",
+          "host",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        17,
+        20
+      ],
+      "dataBytes": 18078,
+      "signalBytes": 100592
+    },
+    {
+      "v": "0.7.0",
+      "mode": "turn",
+      "connection": 461,
+      "grant": 30,
+      "rtt": [
+        3,
+        3,
+        4,
+        6,
+        7,
+        8,
+        2,
+        2,
+        5,
+        2
+      ],
+      "paths": [
+        [
+          "relay",
+          "relay",
+          "udp"
+        ],
+        [
+          "relay",
+          "relay",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        2,
+        2
+      ],
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.4",
+      "mode": "turn",
+      "connection": 481,
+      "grant": 34,
+      "rtt": [
+        3,
+        3,
+        3,
+        4,
+        3,
+        2,
+        3,
+        2,
+        3,
+        2
+      ],
+      "paths": [
+        [
+          "relay",
+          "relay",
+          "udp"
+        ],
+        [
+          "relay",
+          "relay",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        17,
+        18
+      ],
+      "dataBytes": 18078,
+      "signalBytes": 100597
+    },
+    {
+      "v": "0.7.4",
+      "mode": "direct",
+      "connection": 288,
+      "grant": 37,
+      "rtt": [
+        4,
+        3,
+        2,
+        3,
+        3,
+        6,
+        3,
+        2,
+        9,
+        2
+      ],
+      "paths": [
+        [
+          "host",
+          "host",
+          "udp"
+        ],
+        [
+          "host",
+          "host",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        20,
+        18
+      ],
+      "dataBytes": 18078,
+      "signalBytes": 100591
+    },
+    {
+      "v": "0.7.0",
+      "mode": "direct",
+      "connection": 249,
+      "grant": 32,
+      "rtt": [
+        2,
+        6,
+        3,
+        2,
+        5,
+        5,
+        2,
+        6,
+        3,
+        3
+      ],
+      "paths": [
+        [
+          "host",
+          "host",
+          "udp"
+        ],
+        [
+          "host",
+          "host",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        4,
+        3
+      ],
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.4",
+      "mode": "turn",
+      "connection": 495,
+      "grant": 35,
+      "rtt": [
+        4,
+        6,
+        5,
+        4,
+        10,
+        3,
+        8,
+        5,
+        5,
+        4
+      ],
+      "paths": [
+        [
+          "relay",
+          "relay",
+          "udp"
+        ],
+        [
+          "relay",
+          "relay",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        15,
+        18
+      ],
+      "dataBytes": 18078,
+      "signalBytes": 100596
+    },
+    {
+      "v": "0.7.0",
+      "mode": "turn",
+      "connection": 400,
+      "grant": 30,
+      "rtt": [
+        6,
+        2,
+        4,
+        2,
+        5,
+        6,
+        2,
+        2,
+        3,
+        3
+      ],
+      "paths": [
+        [
+          "relay",
+          "relay",
+          "udp"
+        ],
+        [
+          "relay",
+          "relay",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        3,
+        2
+      ],
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.0",
+      "mode": "direct",
+      "connection": 288,
+      "grant": 33,
+      "rtt": [
+        3,
+        5,
+        3,
+        5,
+        5,
+        3,
+        8,
+        2,
+        4,
+        2
+      ],
+      "paths": [
+        [
+          "host",
+          "host",
+          "udp"
+        ],
+        [
+          "host",
+          "host",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        4,
+        2
+      ],
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.4",
+      "mode": "direct",
+      "connection": 312,
+      "grant": 36,
+      "rtt": [
+        3,
+        2,
+        5,
+        4,
+        2,
+        8,
+        2,
+        3,
+        2,
+        2
+      ],
+      "paths": [
+        [
+          "host",
+          "host",
+          "udp"
+        ],
+        [
+          "host",
+          "host",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        17,
+        20
+      ],
+      "dataBytes": 18078,
+      "signalBytes": 100589
+    },
+    {
+      "v": "0.7.0",
+      "mode": "turn",
+      "connection": 482,
+      "grant": 32,
+      "rtt": [
+        3,
+        4,
+        2,
+        2,
+        10,
+        4,
+        8,
+        5,
+        3,
+        3
+      ],
+      "paths": [
+        [
+          "relay",
+          "relay",
+          "udp"
+        ],
+        [
+          "relay",
+          "relay",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        3,
+        2
+      ],
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.4",
+      "mode": "turn",
+      "connection": 464,
+      "grant": 33,
+      "rtt": [
+        4,
+        5,
+        6,
+        4,
+        2,
+        10,
+        7,
+        3,
+        3,
+        3
+      ],
+      "paths": [
+        [
+          "relay",
+          "relay",
+          "udp"
+        ],
+        [
+          "relay",
+          "relay",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        18,
+        18
+      ],
+      "dataBytes": 18078,
+      "signalBytes": 100597
+    },
+    {
+      "v": "0.7.4",
+      "mode": "direct",
+      "connection": 308,
+      "grant": 34,
+      "rtt": [
+        4,
+        5,
+        4,
+        9,
+        10,
+        5,
+        3,
+        7,
+        3,
+        4
+      ],
+      "paths": [
+        [
+          "host",
+          "host",
+          "udp"
+        ],
+        [
+          "host",
+          "host",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        21,
+        22
+      ],
+      "dataBytes": 18078,
+      "signalBytes": 100592
+    },
+    {
+      "v": "0.7.0",
+      "mode": "direct",
+      "connection": 271,
+      "grant": 29,
+      "rtt": [
+        3,
+        2,
+        2,
+        4,
+        9,
+        3,
+        6,
+        4,
+        5,
+        4
+      ],
+      "paths": [
+        [
+          "host",
+          "host",
+          "udp"
+        ],
+        [
+          "host",
+          "host",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        2,
+        5
+      ],
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.4",
+      "mode": "turn",
+      "connection": 474,
+      "grant": 34,
+      "rtt": [
+        2,
+        6,
+        8,
+        3,
+        2,
+        2,
+        4,
+        3,
+        3,
+        4
+      ],
+      "paths": [
+        [
+          "relay",
+          "relay",
+          "udp"
+        ],
+        [
+          "relay",
+          "relay",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        16,
+        17
+      ],
+      "dataBytes": 18078,
+      "signalBytes": 100600
+    },
+    {
+      "v": "0.7.0",
+      "mode": "turn",
+      "connection": 425,
+      "grant": 28,
+      "rtt": [
+        3,
+        3,
+        4,
+        4,
+        8,
+        8,
+        5,
+        7,
+        5,
+        8
+      ],
+      "paths": [
+        [
+          "relay",
+          "relay",
+          "udp"
+        ],
+        [
+          "relay",
+          "relay",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        5,
+        5
+      ],
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.0",
+      "mode": "direct",
+      "connection": 240,
+      "grant": 30,
+      "rtt": [
+        3,
+        4,
+        4,
+        8,
+        2,
+        8,
+        4,
+        2,
+        7,
+        3
+      ],
+      "paths": [
+        [
+          "host",
+          "host",
+          "udp"
+        ],
+        [
+          "host",
+          "host",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        2,
+        2
+      ],
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.4",
+      "mode": "direct",
+      "connection": 288,
+      "grant": 32,
+      "rtt": [
+        4,
+        3,
+        2,
+        4,
+        3,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "paths": [
+        [
+          "host",
+          "host",
+          "udp"
+        ],
+        [
+          "host",
+          "host",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        14,
+        15
+      ],
+      "dataBytes": 18078,
+      "signalBytes": 100589
+    },
+    {
+      "v": "0.7.0",
+      "mode": "turn",
+      "connection": 454,
+      "grant": 28,
+      "rtt": [
+        3,
+        6,
+        3,
+        5,
+        4,
+        8,
+        5,
+        2,
+        3,
+        2
+      ],
+      "paths": [
+        [
+          "relay",
+          "relay",
+          "udp"
+        ],
+        [
+          "relay",
+          "relay",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        2,
+        2
+      ],
+      "dataBytes": 736,
+      "signalBytes": 11054
+    },
+    {
+      "v": "0.7.4",
+      "mode": "turn",
+      "connection": 530,
+      "grant": 40,
+      "rtt": [
+        3,
+        5,
+        3,
+        9,
+        5,
+        5,
+        4,
+        3,
+        5,
+        2
+      ],
+      "paths": [
+        [
+          "relay",
+          "relay",
+          "udp"
+        ],
+        [
+          "relay",
+          "relay",
+          "udp"
+        ]
+      ],
+      "handshakes": [
+        19,
+        20
+      ],
+      "dataBytes": 18078,
+      "signalBytes": 100599
+    }
+  ],
+  "environment": "Windows loopback. Separate Edge and Chrome browser processes. Independent local TURN in relay trials. No cloud endpoint.",
+  "isolated": {
+    "chrome": "160.0.8195.19",
+    "directControlMs": 30524,
+    "relay": [
+      {
+        "transport": "udp",
+        "connectMs": 740,
+        "selected": "relay/relay",
+        "visitBytes": 11516,
+        "rtt": [
+          2,
+          3,
+          4,
+          3,
+          2,
+          3,
+          2,
+          4,
+          3,
+          2,
+          2,
+          3
+        ],
+        "median": 3,
+        "p95": 4
+      },
+      {
+        "transport": "tcp",
+        "connectMs": 822,
+        "selected": "relay/relay",
+        "visitBytes": 11482,
+        "rtt": [
+          5,
+          3,
+          2,
+          3,
+          2,
+          2,
+          3,
+          2,
+          3,
+          6,
+          2,
+          2
+        ],
+        "median": 2,
+        "p95": 6
+      }
+    ]
+  },
+  "reconnect": {
+    "undelayedMs": 14794,
+    "delayedMs": 14322,
+    "delayedEcho": {
+      "oneWay": 25,
+      "rtt": [
+        66,
+        74,
+        58,
+        70,
+        72,
+        72,
+        72,
+        62,
+        58,
+        72,
+        58,
+        73
+      ],
+      "median": 70,
+      "p95": 74
+    }
+  }
+}

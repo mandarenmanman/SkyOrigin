@@ -21,7 +21,7 @@ try {
     $('[data-do="' + action + '"]:visible')
       .last()
       .click()
-  const save = () => page.evaluate(() => JSON.parse(localStorage.getItem('skyorigin.home.v1')))
+  const save = () => page.evaluate(() => JSON.parse(localStorage.getItem('skyorigin.home.pq1')))
   const shot = async (name) => {
     await page.waitForTimeout(260)
     await page.screenshot({ path: '.cache/' + name + '.jpg', quality: 91 })
@@ -100,7 +100,7 @@ try {
   await click('pause')
   await click('speed')
   await click('music')
-  await page.waitForFunction(() => JSON.parse(localStorage.getItem('skyorigin.home.v1')).music)
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('skyorigin.home.pq1')).music)
   await click('music')
   await click('plus')
   await click('minus')

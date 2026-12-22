@@ -53,7 +53,7 @@ export class RelayPort {
     this.update = update
     this.contact = new Contact(this)
     this.storage = 'relays:' + h.me.key
-    this.optIn = 'skyorigin.relay.' + worldId + '.' + h.me.key
+    this.optIn = 'skyorigin.relay.pq1.' + worldId + '.' + h.me.key
   }
   get allowed() {
     return this.enabled && !this.stopped && this.h.mode !== 'closed'
@@ -119,7 +119,7 @@ export class RelayPort {
     await this.withdrawAll((n) => pub.relays.some((item) => n.id === item.id))
   }
   async favorite(node: NodeInfo) {
-    if (!validNode(node)) throw new Error('请填写完整的 WSS 地址和中继公钥。')
+    if (!validNode(node)) throw new Error('请填写完整的 WSS 地址和中继指纹。')
     const existing = this.nodes.get(node.id)
     if (existing?.node.url === node.url) return
     if (!uniqueNodes([...this.nodes.values()].map((r) => r.node).concat(node)))
@@ -283,6 +283,7 @@ export class RelayPort {
   permit(s: Session, k: Knock) {
     const { h } = this
     if (
+      h.logbook.blocked.has(k.from) ||
       !this.active(k.node) ||
       this.nodes.get(k.node)?.session !== s ||
       h.chart.members.get(k.islandId)?.key !== k.from
@@ -303,6 +304,7 @@ export class RelayPort {
   canUse(e: Entry) {
     return (
       this.allowed &&
+      !this.h.logbook.blocked.has(e.owner) &&
       available(e) &&
       this.h.chart.members.get(e.islandId)?.key === e.owner &&
       (e.audience !== 'public' || !this.h.chart.conflicts.has(e.islandId)) &&
@@ -310,7 +312,7 @@ export class RelayPort {
     )
   }
   async import(raw: string) {
-    const data = parse(raw, 12000)
+    const data = parse(raw, 24576)
     if (!exact(data, 'card entry') || !data.entry || typeof data.entry !== 'object')
       throw new Error('请使用完整入口文件。')
     const { entry: e, card } = data as Bundle
@@ -333,6 +335,7 @@ export class RelayPort {
     if (
       !member ||
       member.key === h.me.key ||
+      h.logbook.blocked.has(member.key) ||
       !(await checkEntry(e, member, h.me.key, h.chart.cards.get(e.islandId)))
     )
       return
@@ -363,6 +366,7 @@ export class RelayPort {
     for (const card of this.h.chart.cards.values()) {
       if (
         card.owner === p.other.key ||
+        this.h.logbook.blocked.has(card.owner) ||
         this.h.chart.conflicts.has(card.islandId) ||
         !p.seen.has(card.signature)
       )

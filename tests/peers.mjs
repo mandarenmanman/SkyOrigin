@@ -43,9 +43,7 @@ export async function player(name, portrait = false, url = 'dist/index.html', re
         window.rtc.push(this)
       }
     }
-    const send = RTCDataChannel.prototype.send
-    RTCDataChannel.prototype.send = function (text) {
-      const m = JSON.parse(text)
+    const summary = (m) => {
       const line = {
         type: m.type,
         op: m.op,
@@ -68,6 +66,42 @@ export async function player(name, portrait = false, url = 'dist/index.html', re
       }
       if (m.type === 'postcard/1' && m.op === 'index') line.titles = m.items.map((i) => i[2])
       window.transcript.push(line)
+      window.lastAppPacket = line
+      if (m.type === 'shop/1' && m.op === 'basket') line.size = m.size
+    }
+    // Observe logical messages at the sending endpoint, independently inspect
+    // actual channel frames. No decryption keys or hooks in the shipped build.
+    const prefix = 'SkyOrigin/0.2/data\n'
+    const encode = TextEncoder.prototype.encode
+    TextEncoder.prototype.encode = function (text) {
+      if (typeof text === 'string' && text.startsWith(prefix)) {
+        const m = JSON.parse(text.slice(prefix.length))
+        if (m.type) summary(m)
+        else {
+          if (
+            !['login', 'listen', 'stop', 'knock', 'accept', 'decline', 'cancel', 'offer', 'answer'].includes(
+              m.op,
+            )
+          )
+            throw Error('Unexpected signal')
+          window.signalOps ??= []
+          window.signalOps.push(m.op)
+        }
+      }
+      return encode.call(this, text)
+    }
+    window.wireStats = { hello: 0, sealed: 0 }
+    const send = RTCDataChannel.prototype.send
+    RTCDataChannel.prototype.send = function (text) {
+      if (typeof text === 'string') {
+        const m = JSON.parse(text)
+        if (m.type !== 'hello' || !m.exchange) throw Error('Unsealed traffic')
+        summary(m)
+        window.wireStats.hello++
+      } else {
+        if (!ArrayBuffer.isView(text) || text[0] !== 2) throw Error('Unexpected wire record')
+        window.wireStats.sealed++
+      }
       return send.call(this, text)
     }
   })
@@ -76,7 +110,7 @@ export async function player(name, portrait = false, url = 'dist/index.html', re
   const click = (id) => action(id).click()
   const wait = (id) => action(id).waitFor()
   const settle = () => $('#loading').waitFor({ state: 'detached' })
-  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('skyorigin.home.v1')))
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('skyorigin.home.pq1')))
   const capture = async (label) => {
     await page.mouse.move(1, 1)
     await page.waitForTimeout(220)
@@ -179,6 +213,8 @@ export async function pair(a, b) {
     throw e
   }
   for (const player of [a, b]) {
+    const wire = await player.page.evaluate(() => window.wireStats)
+    assert.ok(wire.hello > 0 && wire.sealed >= wire.hello, 'No successful binary channel proof')
     assert.deepEqual(
       await player.page.evaluate(() => window.servers.every((list) => list.length === 0)),
       true,
@@ -188,6 +224,14 @@ export async function pair(a, b) {
       ['hello', 'proof'],
     )
   }
+}
+export async function reviewImage(p, keep = false) {
+  const peek = p.$('[data-do^="net:review:"][data-do$=":peek"]')
+  await peek.waitFor()
+  assert.equal(await p.$('.fullphoto').count(), 0)
+  await peek.click()
+  await p.$('.fullphoto').waitFor()
+  if (keep) await p.$('[data-do^="net:review:"][data-do$=":keep"]').click()
 }
 export async function finish() {
   await Promise.all(browsers.map((browser) => browser.close()))

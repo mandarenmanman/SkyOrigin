@@ -5,11 +5,7 @@ import { createIdentity, makeCard, checkCard, nonce, worldId, sign, protocol } f
 import { available, checkEntry, Directory, issueEntry, validNode, uniqueNodes } from '../src/relay/entry.ts'
 import { knock, validKnock, reply, validReply } from '../src/relay/wire.ts'
 
-const samples = [
-  ...(await readFile(new URL('../PROTOCOL.md', import.meta.url), 'utf8')).matchAll(
-    /```json\s+([\s\S]+?)\s+```/g,
-  ),
-].map((m) => JSON.parse(m[1]))
+const samples = JSON.parse(await readFile(new URL('../docs/protocol-examples.json', import.meta.url), 'utf8'))
 const entry = samples.find((x) => x.type === 'relay/1')
 const card = samples.find((x) => x.type === 'card' && x.owner === entry.owner)
 const host = await createIdentity('host')

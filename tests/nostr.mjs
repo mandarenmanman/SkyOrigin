@@ -175,7 +175,13 @@ try {
   assert.ok(
     events
       .slice(first)
-      .some((e) => e.tags[0][0] === 't' && e.content.includes('proof') && !pubs.has(e.pubkey)),
+      .some(
+        (e) =>
+          e.tags[0][0] === 't' &&
+          /^[a-zA-Z0-9_-]+$/.test(e.content) &&
+          e.content.length > 12000 &&
+          !pubs.has(e.pubkey),
+      ),
   )
   await a.click('find:stop')
   await b.click('find:stop')

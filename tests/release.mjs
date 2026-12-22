@@ -8,6 +8,7 @@ import { createServer } from 'node:net'
 import { join, resolve } from 'node:path'
 import WebSocket from 'ws'
 import { fixture } from './relay-fixture.mjs'
+import { bindIdentity } from '../src/net/identity.ts'
 import { nonce } from '../src/net/protocol.ts'
 import { checkHello } from '../src/relay/wire.ts'
 
@@ -24,7 +25,10 @@ async function extract(name) {
   assert.equal(files.length, new Set(files).size)
   for (const file of files) {
     assert.ok(/^[a-zA-Z0-9_./-]+$/.test(file) && !file.startsWith('/') && !file.includes('..'))
-    assert.doesNotMatch(file, /\.local|private|\.pem|\.key|\.cache|\.log|config\.json|^tests\//i)
+    assert.doesNotMatch(
+      file,
+      /\.local|private|\.pem|identity\.ml-dsa|\.key|\.cache|\.log|config\.json|^tests\//i,
+    )
   }
   const sum = createHash('sha256')
     .update(await readFile(zip))
@@ -44,6 +48,7 @@ assert.deepEqual(game.files.sort(), [
 const notices = await readFile(join(game.cwd, 'THIRD_PARTY_NOTICES.txt'), 'utf8')
 for (const lib of [
   'nostr-tools ' + pkg.dependencies['nostr-tools'],
+  '@noble/post-quantum ' + pkg.dependencies['@noble/post-quantum'],
   '@noble/ciphers',
   '@noble/curves',
   '@noble/hashes',
@@ -64,10 +69,31 @@ let child, client
 try {
   const output = execFileSync(process.execPath, init, opts)
   const key = await readFile(join(local, 'identity.pem'))
-  const id = createPublicKey(createPrivateKey(key)).export({ format: 'jwk' }).x
+  const seed = await readFile(join(local, 'identity.ml-dsa-65'))
+  assert.equal(seed.length, 32)
+  const edPrivate = createPrivateKey(key)
+  const ed = await crypto.subtle.importKey(
+    'pkcs8',
+    edPrivate.export({ format: 'der', type: 'pkcs8' }),
+    'Ed25519',
+    false,
+    ['sign'],
+  )
+  const id = (
+    await bindIdentity(
+      'relay',
+      ed,
+      Buffer.from(createPublicKey(edPrivate).export({ format: 'jwk' }).x, 'base64url'),
+      seed,
+    )
+  ).key
+  assert.ok(!output.includes(seed.toString('base64url')))
+  assert.equal(await readFile(join(cwd, 'THIRD_PARTY_NOTICES.txt'), 'utf8'), notices)
   assert.ok(output.includes(id) && !output.includes('PRIVATE KEY'))
   assert.notEqual(spawnSync(process.execPath, init, opts).status, 0)
   assert.ok(key.equals(await readFile(join(local, 'identity.pem'))))
+  assert.ok(seed.equals(await readFile(join(local, 'identity.ml-dsa-65'))))
+  seed.fill(0)
   const config = JSON.parse(await readFile(join(local, 'config.json'), 'utf8'))
   assert.equal(config.host, '127.0.0.1')
   const probe = createServer()
@@ -102,7 +128,7 @@ try {
     child.kill()
     await ending
   }
-  for (const name of ['tls-key.pem', 'identity.pem', 'cert.pem', 'config.json'])
+  for (const name of ['tls-key.pem', 'identity.pem', 'identity.ml-dsa-65', 'cert.pem', 'config.json'])
     await unlink(join(local, name)).catch((e) => {
       if (e.code !== 'ENOENT') throw e
     })

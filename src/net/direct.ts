@@ -1,5 +1,6 @@
 import { hasRelay, permittedCandidates, rtcConfig, type TurnAccess, type TurnMode } from './turn.ts'
 import { safeId } from '../ids.ts'
+import { Handshake, frameLimit, messageLimit } from './secure.ts'
 import { candidateKind, type Attempt } from './metrics.ts'
 import {
   checkHello,
@@ -71,6 +72,7 @@ export async function readSignal(
 }
 type Hooks = {
   trace: Attempt
+  advertised?: string[]
   reconnect?: boolean
   canResume?: (d: Direct) => boolean
   change?: (message?: string) => void
@@ -133,6 +135,8 @@ export class Direct {
   interrupted = false
   private pc: RTCPeerConnection
   private channel?: RTCDataChannel
+  private handshake = new Handshake()
+  private queuedBytes = 0
   private local: Hello
   private remote?: Hello
   private timer = 0
@@ -150,7 +154,7 @@ export class Direct {
   target = '等待连接'
   constructor(me: Identity, hooks: Hooks, stun = false, turn?: TurnAccess) {
     this.trace = hooks.trace
-    this.supported = [...services, 'echo/1', ...(hooks.reconnect ? ['resume/1'] : [])]
+    this.supported = [...(hooks.advertised ?? services), 'echo/1', ...(hooks.reconnect ? ['resume/1'] : [])]
     // A single public URL can yield several relay candidates on different
     // interfaces. Only the local host's loopback route gets the shorter wait.
     if (
@@ -237,6 +241,7 @@ export class Direct {
       return
     }
     this.channel = ch
+    ch.binaryType = 'arraybuffer'
     ch.onclose = () => {
       if (this.trace.path.recovering || this.pc.connectionState === 'failed') this.lost()
       else this.close('连接已断开')
@@ -251,21 +256,53 @@ export class Direct {
       this.trace.stage = 'checking'
       this.checkingAt = performance.now()
       this.limit(12000, '未能完成身份核验')
-      if (!incoming) this.transmit(this.local)
+      if (!incoming) {
+        try {
+          this.local.exchange = this.handshake.start()
+          if (!this.transmit(this.local)) this.close('无法启动混合协商')
+        } catch {
+          this.close('无法启动混合协商')
+        }
+      }
     }
     ch.onopen = begin
     ch.onmessage = (e) => {
       if (this.closed) return
       begin()
-      if (!checking || typeof e.data !== 'string' || e.data.length > 65536 || ++this.queued > 512)
+      const raw: unknown = e.data
+      const bytes =
+        typeof raw === 'string' && raw.length <= 4096
+          ? utf8.encode(raw).length
+          : raw instanceof ArrayBuffer
+            ? raw.byteLength
+            : 0
+      if (
+        !checking ||
+        !bytes ||
+        bytes > frameLimit ||
+        ++this.queued > 512 ||
+        (this.queuedBytes += bytes) > 4 * messageLimit
+      )
         return this.close('收到不合规消息')
-      this.received++
-      this.trace.received++
-      this.trace.receivedBytes += utf8.encode(e.data).length
+      this.trace.receivedBytes += bytes
       this.queue = this.queue
         .then(async () => {
           this.queued--
-          if (!this.closed) await this.accept(parse(e.data), incoming)
+          this.queuedBytes -= bytes
+          if (this.closed) return
+          let text: string | undefined
+          if (!this.remote) {
+            if (typeof raw !== 'string') throw Error('缺少混合协商问候')
+            text = raw
+          } else {
+            const stream = this.handshake.stream
+            if (!stream || !(raw instanceof ArrayBuffer)) throw Error('拒绝未加密的消息')
+            text = stream.decode(new Uint8Array(raw))
+            if (text === undefined) return
+          }
+          this.received++
+          this.trace.received++
+          await this.accept(parse(text, this.remote ? messageLimit : 4096), incoming)
         })
         .catch((err) => this.close(err instanceof Error ? err.message : '连接失败'))
     }
@@ -302,9 +339,14 @@ export class Direct {
     if (m.worldId !== worldId) throw new Error('世界不一致')
     if (!this.remote) {
       if (!checkHello(m, peer) || m.nonce === this.local.nonce) throw new Error('对方身份不匹配')
-      if (incoming && !this.transmit(this.local)) return this.close('无法发送身份问候')
+      const [a, b] = incoming ? [m, this.local] : [this.local, m]
+      const binding = [protocol, worldId, this.ticket, a.key, a.nonce, b.key, b.nonce]
+      if (incoming) {
+        this.local.exchange = this.handshake.respond(m.exchange, binding)
+        if (!this.transmit(this.local)) return this.close('无法发送身份问候')
+      } else this.handshake.finish(m.exchange, binding)
       this.remote = m
-      this.transmit(await prove(this.me, this.local, this.remote))
+      if (!this.transmit(await prove(this.me, this.local, this.remote))) this.close('无法发送双签名证明')
       return
     }
     if (!(await checkProof(m, peer, this.remote, this.local))) throw new Error('本次连接的身份证明无效')
@@ -377,15 +419,24 @@ export class Direct {
   private transmit(m: object) {
     if (this.channel?.readyState !== 'open' || this.closed) return false
     const text = JSON.stringify(m)
-    if (text.length > 65536 || this.channel.bufferedAmount > 1024 * 1024) {
+    if (text.length > messageLimit || this.channel.bufferedAmount > messageLimit) {
       this.close('通道繁忙，请稍后重连')
       return false
     }
     try {
-      this.channel.send(text)
+      if (m === this.local && !this.remote && !this.active) {
+        this.channel.send(text)
+        this.trace.sentBytes += utf8.encode(text).length
+      } else {
+        const stream = this.handshake.stream
+        if (!stream) return false
+        for (const frame of stream.encode(text)) {
+          this.channel.send(frame)
+          this.trace.sentBytes += frame.length
+        }
+      }
       this.sent++
       this.trace.sent++
-      this.trace.sentBytes += utf8.encode(text).length
       if ((m as Data).type === 'card') this.trace.cardsOut++
       return true
     } catch {
@@ -395,6 +446,9 @@ export class Direct {
   }
   send(m: object) {
     return this.active && this.transmit(m)
+  }
+  takeReunionKey() {
+    if (this.active && this.features.includes('resume/1')) return this.handshake.stream?.takeReunionKey()
   }
   get binding(): [string, string] {
     return [this.local.nonce, this.remote?.nonce ?? '']
@@ -495,10 +549,12 @@ export class Direct {
       channel.onmessage = null
       try {
         const raw = JSON.stringify({ ...head('resume/1'), op: 'bye' })
-        channel.send(raw)
+        for (const frame of this.handshake.stream!.encode(raw)) {
+          channel.send(frame)
+          this.trace.sentBytes += frame.length
+        }
         this.trace.sent++
         this.sent++
-        this.trace.sentBytes += utf8.encode(raw).length
         channel.close()
       } catch {
         clearTimeout(timer)
@@ -508,6 +564,7 @@ export class Direct {
       this.channel?.close()
       this.pc.close()
     }
+    this.handshake.close()
     this.hooks.closed(this, reason)
   }
 }

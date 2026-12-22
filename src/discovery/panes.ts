@@ -9,11 +9,12 @@ const back = 'find:home'
 const tag = (key: string) => esc(key.slice(0, 8) + '…' + key.slice(-4))
 const title = (label: string) => '<h3 class="subtitle">' + label + '</h3>'
 const chart = () => row('net:chart', '返回航图', '拜访、聊天、手动连接与接待设置', item('compass'))
-const friends = (h: Harbor) => [...h.chart.members.values()].filter((m) => m.key !== h.me.key)
+const friends = (h: Harbor) =>
+  [...h.chart.members.values()].filter((m) => m.key !== h.me.key && !h.logbook.blocked.has(m.key))
 
 const localTurnDemo = () => !!localURL() && new URLSearchParams(location.search).get('turn') === '1'
 const relayName = (mode?: string) => (mode === 'turn-only' ? '仅用 TURN 中转' : '直连优先，可用 TURN 中转')
-const networkPicker = `<div class="connection-choice">
+export const networkPicker = `<div class="connection-choice">
 <label class="field">游戏数据传输
 <select id="find-turn-mode" autocomplete="off">
 <option value="off" selected>仅尝试直连</option>
@@ -115,8 +116,14 @@ function live(h: Harbor) {
       btn('find:stop', '停止重连', 'alt')
     )
   const local = r.scope === 'local'
-  const caption = local ? '本机发现' : r.scope === 'friends' ? '寻找老朋友' : '邀请配对'
-  const peers = [...r.peers.values()].filter((p) => !h.peers.has(p.islandId))
+  const caption = r.passage
+    ? '朋友牵线'
+    : local
+      ? '本机发现'
+      : r.scope === 'friends'
+        ? '寻找老朋友'
+        : '邀请配对'
+  const peers = [...r.peers.values()].filter((p) => !h.peers.has(p.islandId) && h.compatible(p) && !r.passage)
   const busy = h.relay.contact.current || h.pending || h.candidate
   const status = r.nodes
     .map((n) => (local ? '本机服务' : esc(new URL(n.url).host)) + ' · ' + n.status)
@@ -155,6 +162,17 @@ function live(h: Harbor) {
       : ''
   return (
     prompt +
+    (h.introductions.invite && f.canIntroduce
+      ? row('port:intro', '有人请朋友牵线', '先核对身份。婉拒后仍可继续寻找。', item('mail'))
+      : '') +
+    (r.passage
+      ? hint(
+          '由 ' +
+            esc(h.name(r.passage.via.other.islandId)) +
+            ' 牵线 · ' +
+            (c ? '正在交换加密连接信息' : '等待对方确认，最长两分钟。'),
+        )
+      : '') +
     connected(h) +
     (!c && f.info ? hint(esc(f.info)) : '') +
     title(caption + '　<span class="find-mark">我的标记 ' + tag(h.me.key) + '</span>') +
@@ -187,7 +205,7 @@ function live(h: Harbor) {
         btn('net:copy', '复制邀请码') +
         hint('仅私下发给一人，连接成功或停止寻找后失效。')
       : '') +
-    hint(status) +
+    (status ? hint(status) : '') +
     (r.turn ? hint(relayName(r.turn.mode)) : '') +
     (r.stun ? hint('已选跨网尝试，仅双方都勾选时才会探测公网地址。') : '') +
     (!r.connected

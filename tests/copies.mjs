@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { player, pair, finish } from './peers.mjs'
+import { player, pair, finish, reviewImage } from './peers.mjs'
 
 async function transferMember(from, to) {
   await from.click('net:members')
@@ -34,6 +34,7 @@ try {
   await pair(a, b)
   await b.click('net:peer:' + a.id)
   await b.click('net:list:' + a.id)
+  await reviewImage(b)
   await b.$('.fullphoto').waitFor()
   const original = await b.$('.fullphoto').getAttribute('src')
   await b.click('net:peer:' + a.id)
@@ -45,6 +46,8 @@ try {
   assert.equal(await a.$('#reader').inputValue(), c.id)
   assert.equal(await a.$('#lease-photos').isChecked(), false)
   await a.$('#lease-photos').check()
+  assert.equal(await a.$('#lease-tour').inputValue(), '0')
+  await a.$('#lease-tour').selectOption('24')
   await a.click('net:grant:' + b.id)
   await a.$('[data-do^="net:revoke:"]').waitFor()
   await b.click('net:chart')
@@ -61,6 +64,7 @@ try {
   await c.$('[data-do^="net:archive:"]').waitFor()
   assert.equal((await b.lines()).filter((m) => m.type === 'gallery/1').length, 0)
   await c.$('[data-do^="net:archive:"]').click()
+  await reviewImage(c, true)
   await c.$('.fullphoto').waitFor()
   assert.equal((await c.$('.fullphoto').getAttribute('src')) === original, true)
   assert.match(await c.text(), /雾里的山/)
@@ -101,14 +105,24 @@ try {
   console.log(
     'Named reader received the original signed edition from a reloaded keeper with author disconnected.',
   )
+  await c.$('[data-do^="net:tour:"]').click()
+  await c.wait('net:back')
+  await c.$('#temp [data-do^="net:edition:"]').click()
+  await c.page.getByText('一碗茶', { exact: true }).click()
+  assert.match(await c.text(), /雨后记得晾晒茶叶/)
   await a.click('net:copies')
   await a.$('[data-do^="net:revoke:"]').click()
   await a.click('net:chart')
   await pair(a, b)
   await c.page.getByText('一碗茶', { exact: true }).waitFor({ state: 'detached' })
+  await c.action('net:back').waitFor({ state: 'detached' })
+  await c.net()
+  await c.click('net:copies')
   assert.equal(await c.$('[data-do^="net:fetch:"]').count(), 0)
   assert.equal(await c.$('[data-do^="net:archive:"]').count(), 0)
-  console.log('Offline revocation propagated upon reconnect and stopped the reader.')
+  console.log(
+    'Offline revocation propagated upon reconnect, closed the open book, ended the tour and removed gallery access.',
+  )
 } finally {
   await finish()
 }

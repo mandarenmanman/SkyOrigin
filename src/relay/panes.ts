@@ -126,7 +126,7 @@ function home(p: RelayPort): Pane {
             .join('')
         : '') +
       hint('节点仅协助交换信令。登岛、聊天与书页都需要玩家直连。') +
-      btn('net:members', '核对成员公钥', 'alt'),
+      btn('net:members', '核对成员身份指纹', 'alt'),
   }
 }
 function call(p: RelayPort) {
@@ -140,7 +140,7 @@ function call(p: RelayPort) {
     hint('本次节点 · ' + esc(new URL(c.session.node.url).host)) +
     (p.contact.incoming && k
       ? code(k.from) +
-        hint('核对公钥后再同意。该节点和对方将收到本机直连地址，登岛仍要另行同意。') +
+        hint('核对身份指纹后再同意。该节点和对方将收到本机直连地址，登岛仍要另行同意。') +
         group(btn('relay:no:' + k.call, '婉拒联系', 'alt'), btn('relay:yes:' + k.call, '同意联系'))
       : btn('relay:cancel', '取消本次联系', 'alt')) +
     '</div>'
@@ -226,7 +226,7 @@ export class RelayViews {
           title: '允许社区信令',
           back,
           body:
-            '<article><p>节点能看见你的网络地址、世界、账号公钥和联系对象。双方同意后，节点还会转交直连候选地址。</p><p>启用后，已核验的公开入口可以随名片转发。收到的地址不会自动连接。请只选信任的节点。</p></article>' +
+            '<article><p>节点能看见你的网络地址、世界、账号指纹和联系对象。双方同意后，节点还会转交直连候选地址。</p><p>启用后，已核验的公开入口可以随名片转发。收到的地址不会自动连接。请只选信任的节点。</p></article>' +
             group(btn(back, '暂不启用', 'alt'), btn('relay:on', '我了解，启用')),
         }
       case 'history':
@@ -250,8 +250,8 @@ export class RelayViews {
           back,
           body:
             '<label class="field">接入地址<input id="relay-url" type="url" maxlength="300" placeholder="wss://…/relay" spellcheck="false"></label>' +
-            '<label class="field">节点公钥<input id="relay-id" maxlength="48" spellcheck="false" autocomplete="off"></label>' +
-            hint('向运营者核对完整公钥。收藏不会连接或登记。') +
+            '<label class="field">节点指纹<input id="relay-id" maxlength="48" spellcheck="false" autocomplete="off"></label>' +
+            hint('向运营者核对完整身份指纹。收藏不会连接或登记。') +
             btn('relay:addNode', '仅收藏'),
         }
       case 'node': {
@@ -280,12 +280,14 @@ export class RelayViews {
                   ? btn('relay:stop:' + id, '取消登记并撤回相关入口', 'alt')
                   : btn('relay:listen:' + id, '连接并登记本岛'))
               : btn('relay:help', '了解并启用社区信令')) +
-            hint('运营者可见本岛公钥和网络地址。登记完成后，仍需单独选择分享对象。') +
+            hint('运营者可见本岛身份指纹和网络地址。登记完成后，仍需单独选择分享对象。') +
             btn('relay:remove:' + id, '停止并移除节点', 'danger'),
         }
       }
       case 'share': {
-        const members = [...h.chart.members.values()].filter((m) => m.key !== h.me.key)
+        const members = [...h.chart.members.values()].filter(
+          (m) => m.key !== h.me.key && !h.logbook.blocked.has(m.key),
+        )
         const options =
           members
             .map((m) => `<option value="${m.key}">${esc(h.name(m.islandId))} · ${brief(m.key)}</option>`)

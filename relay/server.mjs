@@ -1,8 +1,8 @@
 import { createServer } from 'node:https'
-import { createPublicKey, sign } from 'node:crypto'
+import { Handshake } from '../src/net/secure.ts'
 import { WebSocket, WebSocketServer } from 'ws'
 import { safeId } from '../src/ids.ts'
-import { exact, nonce, parse, sized, verify } from '../src/net/protocol.ts'
+import { exact, nonce, parse, sized, verify, sign } from '../src/net/protocol.ts'
 import { greeting, loginFields, validKnock, validReply, limit } from '../src/relay/wire.ts'
 
 // A signaling endpoint has no game channel, persistent roster or message history.
@@ -22,7 +22,9 @@ export function createRelay({
     list === 'any' || (Array.isArray(list) && list.length > 0 && list.every(test))
   const within = (n, min, max) => Number.isInteger(n) && n >= min && n <= max
   if (
-    key?.asymmetricKeyType !== 'ed25519' ||
+    !sized(key?.key, 32) ||
+    key?.secret?.algorithm?.name !== 'Ed25519' ||
+    !key?.box?.wrapped ||
     !tls?.cert ||
     !tls?.key ||
     !allowed(worlds, safeId) ||
@@ -34,7 +36,7 @@ export function createRelay({
     !/^\/[\w.~/\-]*$/.test(path)
   )
     throw new Error('请核对节点密钥、证书、访问范围与服务额度。')
-  const id = createPublicKey(key).export({ format: 'jwk' }).x
+  const id = key.key
   const server = createServer({ ...tls, minVersion: 'TLSv1.2' }, (_, res) => {
     res.writeHead(404)
     res.end()
@@ -88,8 +90,15 @@ export function createRelay({
       p.ws.close(1013, 'busy')
       return false
     }
-    p.ws.send(raw)
-    return true
+    try {
+      if (p.exchange.stream) {
+        for (const frame of p.exchange.stream.encode(raw)) p.ws.send(frame)
+      } else p.ws.send(raw)
+      return true
+    } catch {
+      p.ws.close(1008, 'invalid')
+      return false
+    }
   }
   function end(c, why, except) {
     if (!calls.delete(c.k.call)) return
@@ -105,6 +114,7 @@ export function createRelay({
   }
   function drop(p) {
     if (!peers.delete(p)) return
+    p.exchange.close()
     unlisten(p)
     if (p.call) end(p.call, 'offline', p)
   }
@@ -121,10 +131,26 @@ export function createRelay({
       if (!exact(m, 'op client') || m.op !== 'probe' || !sized(m.client, 16)) return reject(p)
       p.client = m.client
       p.salt = nonce()
-      p.phase = 'login'
-      const hello = { op: 'node', client: p.client, salt: p.salt, id, capability: 'signal', ttl, capacity }
-      const signature = sign(null, Buffer.from(JSON.stringify(greeting(hello))), key).toString('base64url')
+      p.phase = 'establish'
+      const hello = (p.hello = {
+        op: 'node',
+        client: p.client,
+        salt: p.salt,
+        id,
+        capability: 'signal',
+        ttl,
+        capacity,
+        exchange: p.exchange.start(),
+      })
+      const signature = await sign(key, greeting(hello))
       send(p, { ...hello, signature })
+      return
+    }
+    if (p.phase === 'establish') {
+      if (!exact(m, 'op cipher') || m.op !== 'establish') return reject(p)
+      p.exchange.finish(m.cipher, greeting(p.hello), limit + 64)
+      p.cipher = m.cipher
+      p.phase = 'login'
       return
     }
     if (p.phase === 'login') {
@@ -135,7 +161,11 @@ export function createRelay({
         !safeId(m.islandId) ||
         !permit(worlds, m.world) ||
         !permit(accounts, m.key) ||
-        !(await verify(m.key, loginFields(id, p.client, p.salt, m.world, m), m.signature))
+        !(await verify(
+          m.key,
+          loginFields(id, p.client, p.salt, m.world, m, p.hello.exchange, p.cipher),
+          m.signature,
+        ))
       )
         return reject(p, 'denied')
       if (!peers.has(p)) return
@@ -221,6 +251,7 @@ export function createRelay({
     const p = {
       ws,
       phase: 'probe',
+      exchange: new Handshake(),
       until: 0,
       last: performance.now(),
       bytes: limit * 2,
@@ -245,12 +276,16 @@ export function createRelay({
       p.alive = true
     })
     ws.on('message', (data, binary) => {
-      if (binary || !charge(p, data.length) || ++p.queued > 12) return reject(p)
+      if (!charge(p, data.length) || ++p.queued > 12) return reject(p)
       work = work
         .then(async () => {
           p.queued--
-          if (peers.has(p))
-            await handle(p, parse(new TextDecoder('utf-8', { fatal: true }).decode(data), limit))
+          if (!peers.has(p)) return
+          if (binary !== Boolean(p.exchange.stream) || (!binary && data.length > 2048)) return reject(p)
+          const raw = binary
+            ? p.exchange.stream.decode(data)
+            : new TextDecoder('utf-8', { fatal: true }).decode(data)
+          if (raw !== undefined) await handle(p, parse(raw, limit))
         })
         .catch(() => reject(p))
     })

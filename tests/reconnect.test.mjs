@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { Handshake } from '../src/net/secure.ts'
 import { Direct } from '../src/net/direct.ts'
 import { Metrics } from '../src/net/metrics.ts'
 import { turnLimitHint } from '../src/net/turn.ts'
@@ -11,15 +12,21 @@ const a = await createIdentity('first')
 const b = await createIdentity('second')
 const c = await createIdentity('third')
 test('重连主题仅由本次握手的双方共享，不复用好友主题或上次会话', async () => {
+  const secret = crypto.getRandomValues(new Uint8Array(32))
   const first = nonce(),
     second = nonce()
-  const r = await reunionRoute(a, b, [first, second])
-  assert.equal(r.topic, (await reunionRoute(b, a, [second, first])).topic)
+  const r = await reunionRoute(a, b, [first, second], secret)
+  assert.equal(r.topic, (await reunionRoute(b, a, [second, first], secret)).topic)
   assert.notEqual(r.topic, (await routeFor(a, 'friends', b)).topic)
-  assert.notEqual(r.topic, (await reunionRoute(a, b, [first, nonce()])).topic)
-  assert.notEqual(r.topic, (await reunionRoute(a, c, [first, second])).topic)
-  await assert.rejects(reunionRoute(a, b, [first, first]))
-  await assert.rejects(reunionRoute(a, b, [first, '']))
+  assert.notEqual(r.topic, (await reunionRoute(a, b, [first, nonce()], secret)).topic)
+  assert.notEqual(r.topic, (await reunionRoute(a, c, [first, second], secret)).topic)
+  assert.notEqual(
+    r.topic,
+    (await reunionRoute(a, b, [first, second], crypto.getRandomValues(new Uint8Array(32)))).topic,
+  )
+  assert.deepEqual(r.secret, (await reunionRoute(b, a, [second, first], secret)).secret)
+  await assert.rejects(reunionRoute(a, b, [first, first], secret))
+  await assert.rejects(reunionRoute(a, b, [first, ''], secret))
 })
 function browser(t) {
   const previous = globalThis.window
@@ -106,7 +113,7 @@ test('应答端先等有效问候，已打开或消息抢先到达时仍按顺�
       maxPacketLifeTime: null,
       readyState: state,
       bufferedAmount: 0,
-      send: (raw) => sent.push(JSON.parse(raw)),
+      send: (raw) => sent.push(typeof raw === 'string' ? JSON.parse(raw) : raw),
       close() {},
     }
     let authenticated = 0
@@ -122,17 +129,20 @@ test('应答端先等有效问候，已打开或消息抢先到达时仍按顺�
     d.pc.ondatachannel({ channel: ch })
     if (state === 'open') ch.onopen()
     assert.deepEqual(sent, [])
-    const peer = greet(b)
+    const handshake = new Handshake()
+    const peer = { ...greet(b), exchange: handshake.start() }
     ch.readyState = 'open'
     ch.onmessage({ data: JSON.stringify(peer) })
     await d.queue
-    assert.deepEqual(
-      sent.map((x) => x.type),
-      ['hello', 'proof'],
-    )
+    assert.equal(sent[0].type, 'hello')
+    assert.ok(sent[1] instanceof Uint8Array)
+    const msg = sent[0]
+    handshake.finish(msg.exchange, [msg.protocol, msg.worldId, d.ticket, b.key, peer.nonce, a.key, msg.nonce])
     ch.onopen()
-    assert.ok(await checkProof(sent[1], a, sent[0], peer))
-    ch.onmessage({ data: JSON.stringify(await prove(b, peer, sent[0])) })
+    assert.ok(await checkProof(JSON.parse(handshake.stream.decode(sent[1])), a, msg, peer))
+    const [proof] = handshake.stream.encode(JSON.stringify(await prove(b, peer, msg)))
+    ch.onmessage({ data: proof.buffer })
+    handshake.close()
     await d.queue
     assert.equal(authenticated, 1)
     ch.onopen()
@@ -158,6 +168,7 @@ test('一端的接收方通道先打开，发起方尚未就绪时不丢问候�
     guest = create(b)
   caller.other = b
   guest.other = a
+  guest.ticket = caller.ticket
   const channel = (readyState) => ({
     label: 'sky',
     ordered: true,
@@ -173,8 +184,9 @@ test('一端的接收方通道先打开，发起方尚未就绪时不丢问候�
     y = channel('open')
   const transcript = []
   const deliver = (role, ch, data) => {
-    transcript.push([role, JSON.parse(data).type])
-    if (ch.readyState === 'open') ch.onmessage({ data })
+    const binary = typeof data !== 'string'
+    transcript.push([role, binary ? 'encrypted' : JSON.parse(data).type])
+    if (ch.readyState === 'open') ch.onmessage({ data: binary ? data.buffer : data })
   }
   x.send = (data) => deliver('caller', y, data)
   y.send = (data) => deliver('guest', x, data)
@@ -196,7 +208,7 @@ test('一端的接收方通道先打开，发起方尚未就绪时不丢问候�
   for (const role of ['caller', 'guest'])
     assert.deepEqual(
       transcript.filter(([sender]) => sender === role).map(([, type]) => type),
-      ['hello', 'proof'],
+      ['hello', 'encrypted'],
     )
   assert.equal(authenticated.length, 2)
   assert.ok(caller.active && guest.active)
@@ -233,7 +245,9 @@ test('应答端等待超时或先收到证明时，终止连接且不发送自�
     d.other = b
     d.pc.ondatachannel({ channel: ch })
     if (firstProof) {
-      ch.onmessage({ data: JSON.stringify(await prove(b, greet(b), greet(a))) })
+      ch.onmessage({
+        data: JSON.stringify({ ...head('proof'), member: b.islandId, signature: 'unsolicited' }),
+      })
       await d.queue
     } else advance(12001)
     assert.equal(d.closed, true)
@@ -339,10 +353,14 @@ test('测速只接受当前回声，不重复发送，超时可恢复且本地�
   const { advance } = browser(t)
   const { d, metric } = link()
   const sent = []
+  const peer = new Handshake()
+  const cipher = peer.respond(d.handshake.start(), ['echo'])
+  d.handshake.finish(cipher, ['echo'])
+  t.after(() => peer.close())
   d.channel = {
     readyState: 'open',
     bufferedAmount: 0,
-    send: (s) => sent.push(JSON.parse(s)),
+    send: (s) => sent.push(JSON.parse(peer.stream.decode(s))),
     close() {},
   }
   d.other = b
@@ -394,6 +412,7 @@ test('取消重连、授权过期和主动退出不再连接任何节点', async
     h.pending = mode === 'busy' ? {} : undefined
     h.mode = mode === 'closed' ? 'closed' : 'quiet'
     finder.plan = {
+      secret: crypto.getRandomValues(new Uint8Array(32)),
       peer: b,
       link: d,
       dialing: false,
@@ -409,6 +428,8 @@ test('取消重连、授权过期和主动退出不再连接任何节点', async
     await pending
     advance(200)
     assert.equal(count, mode === 'normal' ? 1 : 0)
+    const secret = finder.plan?.secret
     finder.stop()
+    if (secret) assert.ok(secret.every((x) => x === 0))
   }
 })

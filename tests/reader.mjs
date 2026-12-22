@@ -1,4 +1,5 @@
 import { player, finish } from './peers.mjs'
+import { reviewImage } from './peers.mjs'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 const a = await player('林间岛')
@@ -30,12 +31,16 @@ try {
   await a.wait('net:peer:' + id)
   await page.getByText('林间岛', { exact: true }).waitFor()
   await page.click('#photos')
+  await page.getByText(/图片待审核/).waitFor()
+  assert.equal((await r.lines()).filter((m) => m.type === 'postcard/1' && m.op === 'get').length, 0)
+  await page.click('#choices button')
   await page.waitForSelector('#cover:visible')
   await page.setInputFiles('#image', resolve('docs/qiyun-preview.jpg'))
   await page.click('#publishPhoto')
   await page.getByText(/已公开本次/).waitFor()
   await a.click('net:peer:' + id)
   await a.click('net:list:' + id)
+  await reviewImage(a)
   await a.$('.fullphoto').waitFor()
   await a.click('net:peer:' + id)
   await a.click('net:request:' + id)
@@ -60,7 +65,7 @@ try {
   await r.capture('reader')
   await page.click('#withdraw')
   await a.page.waitForFunction(() =>
-    JSON.parse(localStorage.getItem('skyorigin.home.v1')).notes.some((n) => n.source?.withdrawn),
+    JSON.parse(localStorage.getItem('skyorigin.home.pq1')).notes.some((n) => n.source?.withdrawn),
   )
   await a.close()
   await a.click('library')

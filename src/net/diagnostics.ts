@@ -14,7 +14,13 @@ const stages: Record<Stage, string> = {
   ended: '已结束',
 }
 const bytes = (n: number) => (n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KiB')
-const methods = { file: '文件协商', community: '自建中继', local: '本机发现', public: '公共中继' }
+const methods = {
+  passage: '朋友牵线',
+  file: '文件协商',
+  community: '自建中继',
+  local: '本机发现',
+  public: '公共中继',
+}
 const kinds = {
   unknown: '未报告',
   host: '主机地址',
@@ -45,7 +51,7 @@ export function pathNote(a: Attempt) {
       lines.push(turnLimitHint(path.turnLimit) ?? '请检查 TURN 地址、凭据、有效期及服务是否可达。')
     else if (a.stage === 'failed' && a.failure === '通道未建立')
       lines.push('请确认双方使用可互通的中转服务。')
-  } else if (path.method === 'public') {
+  } else if (path.method === 'public' || path.method === 'passage') {
     if (!path.probe) lines.push('公网地址探测未开启')
     else if (path.gathering === 'pending' && a.stage === 'gathering') lines.push('正在探测公网地址')
     else {
@@ -59,6 +65,7 @@ export function pathNote(a: Attempt) {
     }
   }
   if (a.stage === 'connected' || a.stage === 'ended') {
+    lines.push('后量子混合加密 · 双签名已核验')
     const relayed = path.local === 'relay' || path.remote === 'relay'
     if (path.relayProtocol !== 'unknown') lines.push('本机到中转服务器 · ' + path.relayProtocol.toUpperCase())
     lines.push(

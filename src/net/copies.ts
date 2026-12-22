@@ -1,3 +1,4 @@
+import { signatureOK } from './identity.ts'
 import {
   head,
   matches,
@@ -39,6 +40,7 @@ export type Lease = Header & {
   at: number
   signature: string
   album?: string
+  tourUntil?: number
 }
 type Held = { lease: Lease; view?: Edition }
 type Records = { issued: Lease[]; held: Held[]; incoming: Lease[] }
@@ -56,6 +58,7 @@ function fields(m: Omit<Lease, 'signature'>) {
     m.edition,
     m.at,
     ...(m.album ? [m.album] : []),
+    ...(m.tourUntil ? ['tour/1', m.tourUntil] : []),
   ]
 }
 export async function leaseFor(
@@ -65,7 +68,9 @@ export async function leaseFor(
   edition: string,
   seq: number,
   album?: string,
+  hours?: number,
 ): Promise<Lease> {
+  const at = Date.now()
   const body = {
     ...head('copy/1'),
     op: 'permit' as const,
@@ -75,14 +80,17 @@ export async function leaseFor(
     reader,
     seq,
     edition,
-    at: Date.now(),
+    at,
+    ...(hours ? { tourUntil: at + hours * 3600000 } : {}),
     ...(album ? { album } : {}),
   }
   return { ...body, signature: await sign(me, fields(body)) }
 }
 export async function checkLease(value: unknown, member: Member, from: string, to: string) {
   const required = 'op islandId owner keeper reader seq edition at signature'
-  if (!matches(value, 'copy/1', required) && !matches(value, 'copy/1', required + ' album')) return false
+  const schema =
+    required + (value && typeof value === 'object' && Object.hasOwn(value, 'tourUntil') ? ' tourUntil' : '')
+  if (!matches(value, 'copy/1', schema) && !matches(value, 'copy/1', schema + ' album')) return false
   const m = value as Lease
   return (
     m.op === 'permit' &&
@@ -93,8 +101,13 @@ export async function checkLease(value: unknown, member: Member, from: string, t
     positive(m.seq) &&
     positive(m.at) &&
     m.at <= 8640000000000000 &&
-    (!Object.hasOwn(m, 'album') || (!!m.edition && sized(m.album, 64))) &&
-    (m.edition === '' || sized(m.edition, 64)) &&
+    (!Object.hasOwn(m, 'tourUntil') ||
+      (!!m.edition &&
+        positive(m.tourUntil) &&
+        m.tourUntil <= 8640000000000000 &&
+        [1, 8, 24, 72].includes((m.tourUntil - m.at) / 3600000))) &&
+    (!Object.hasOwn(m, 'album') || (!!m.edition && signatureOK(m.album))) &&
+    (m.edition === '' || signatureOK(m.edition)) &&
     new Set([m.owner, m.reader, m.keeper]).size === 3 &&
     ((from === m.owner && to === m.keeper) ||
       (from === m.keeper && to === m.reader) ||
@@ -102,9 +115,13 @@ export async function checkLease(value: unknown, member: Member, from: string, t
     (await verify(m.owner, fields(m), m.signature))
   )
 }
+export function current(lease: Lease, now = Date.now()) {
+  return !!lease.edition && (!lease.tourUntil || (lease.tourUntil > now && lease.at <= now + 300000))
+}
 export function canServe(saved: Held | undefined, peer: string, token: string): saved is Required<Held> {
   return (
     !!saved?.view &&
+    current(saved.lease) &&
     saved.lease.reader === peer &&
     saved.lease.signature === token &&
     saved.view.signature === saved.lease.edition
@@ -120,6 +137,9 @@ export class Copies {
   pending = new Map<string, Pending>()
   via = new Map<string, { viewer: Viewer; lease: Lease }>()
   private generation = 0
+  private blocked: (key: string) => boolean
+  private visible: (key: string, hash: string) => boolean
+  private expiry = 0
   private photos: () => boolean
   private key: string
   private me: Identity
@@ -138,7 +158,11 @@ export class Copies {
     accept: (edition: Edition) => Promise<boolean>,
     save: () => void,
     photos: () => boolean,
+    blocked: (key: string) => boolean = () => false,
+    visible: (key: string, hash: string) => boolean = () => false,
   ) {
+    this.blocked = blocked
+    this.visible = visible
     this.me = me
     this.members = members
     this.peers = peers
@@ -149,10 +173,46 @@ export class Copies {
     this.key = 'copies:' + me.key
     this.photos = photos
   }
+  async forget(key: string) {
+    for (const m of this.issued.values())
+      if (m.keeper === key || m.reader === key) await this.revoke(m.keeper)
+    for (const [id, r] of this.held) if (r.lease.reader === key || id === key) this.held.delete(id)
+    for (const [id, l] of this.incoming)
+      if (l.owner === key || l.keeper === key) {
+        this.stopGallery(l.islandId)
+        this.cancel(l.keeper)
+        this.reading.delete(l.signature)
+        this.incoming.delete(id)
+      }
+    await this.persist()
+  }
+  private schedule() {
+    clearTimeout(this.expiry)
+    let until = Infinity
+    for (const l of [
+      ...this.incoming.values(),
+      ...this.issued.values(),
+      ...[...this.held.values()].map((x) => x.lease),
+    ])
+      if (l.tourUntil && l.tourUntil > Date.now()) until = Math.min(until, l.tourUntil)
+    if (Number.isFinite(until))
+      this.expiry = window.setTimeout(
+        () => {
+          for (const [id, r] of this.reading) if (!current(r.lease)) this.reading.delete(id)
+          for (const [id, r] of this.via) if (!current(r.lease)) this.stopGallery(id)
+          for (const [id, r] of this.pending) if (!current(r.lease)) this.cancel(id)
+          for (const h of this.held.values()) if (!current(h.lease)) delete h.view
+          void this.persist().catch(() => this.update('副本清理未能保存。'))
+          this.update('离岛接待已到期，需请岛主重新托付。')
+        },
+        Math.max(1, Math.min(2147483647, until - Date.now() + 20)),
+      )
+  }
   private peer(key: string) {
     return [...this.peers.values()].find((p) => p.other.key === key && p.link.features.includes('copy/1'))
   }
   private persist() {
+    this.schedule()
     return saveRecord(this.key, {
       issued: [...this.issued.values()],
       held: [...this.held.values()],
@@ -169,13 +229,20 @@ export class Copies {
         owner = this.members.get(lease.islandId)
       if (!owner || !(await checkLease(lease, owner, owner.key, this.me.key))) continue
       if (view && (!(await checkEdition(view, owner)) || view.signature !== lease.edition)) continue
-      this.held.set(owner.key, record)
+      if (!this.blocked(owner.key) && !this.blocked(lease.reader))
+        this.held.set(owner.key, current(lease) ? record : { lease })
     }
     for (const m of saved.incoming) {
       const owner = this.members.get(m.islandId)
-      if (owner && (await checkLease(m, owner, m.keeper, this.me.key)))
+      if (
+        owner &&
+        !this.blocked(m.owner) &&
+        !this.blocked(m.keeper) &&
+        (await checkLease(m, owner, m.keeper, this.me.key))
+      )
         this.incoming.set(m.keeper + ':' + owner.key, m)
     }
+    this.schedule()
   }
   private relay(lease: Lease) {
     this.peer(lease.reader)?.link.send(lease)
@@ -188,7 +255,8 @@ export class Copies {
     if (grant && !grant.edition) p.link.send(grant)
     for (const m of this.issued.values()) if (!m.edition && m.reader === id) p.link.send(m)
     for (const record of this.held.values()) {
-      if (record.lease.reader === id && (record.view || !record.lease.edition)) p.link.send(record.lease)
+      if (record.lease.reader === id && ((record.view && current(record.lease)) || !record.lease.edition))
+        p.link.send(record.lease)
     }
   }
   disconnected(p: Peer) {
@@ -201,19 +269,25 @@ export class Copies {
     this.pending.delete(keeper)
   }
   available(p: Peer) {
-    return [...this.incoming.values()].filter((m) => m.keeper === p.other.key && m.edition)
+    return [...this.incoming.values()].filter(
+      (m) => m.keeper === p.other.key && current(m) && !this.blocked(m.owner),
+    )
   }
-  async authorize(p: Peer, reader: string, withPhotos = false) {
+  async authorize(p: Peer, reader: string, withPhotos = false, hours = 0) {
+    if (hours && (![1, 8, 24, 72].includes(hours) || !p.link.features.includes('tour/1')))
+      throw Error('请先确认代管时长和对方版本。')
     const generation = this.generation
     const target = this.members.get(reader)
     if (
       !target ||
+      this.blocked(target.key) ||
       [p.other.key, this.me.key].includes(target.key) ||
       !p.hosting ||
       !p.link.features.includes('copy/1')
     )
       throw new Error('请先同意代管人登岛，另选一位已登记的读者。')
-    if (this.issued.get(p.other.key)?.edition) throw new Error('请先撤销之前的代管授权。')
+    const old = this.issued.get(p.other.key)
+    if (old && current(old)) throw new Error('请先撤销之前的代管授权。')
     await p.sending
     const view = p.lastSent
     if (!view || !p.hosting || !p.link.active) throw new Error('书架尚未送达。')
@@ -231,8 +305,9 @@ export class Copies {
       view.signature,
       target.key,
       album ?? '',
+      ...(hours ? ['tour', hours, Date.now()] : []),
     ])
-    const lease = await leaseFor(this.me, p.other.key, target.key, view.signature, seq, album)
+    const lease = await leaseFor(this.me, p.other.key, target.key, view.signature, seq, album, hours)
     if (
       p.lastSent !== view ||
       same !== JSON.stringify(project(this.island)) ||
@@ -302,7 +377,13 @@ export class Copies {
       throw new Error('请从原岛主的详情直接取图。')
     const id = owner.islandId
     this.stopGallery(id)
-    const viewer = new Viewer(this.me, p.link, this.update, { owner, token, signature: lease.album })
+    const viewer = new Viewer(
+      this.me,
+      p.link,
+      this.update,
+      { owner, token, signature: lease.album },
+      this.visible,
+    )
     this.via.set(id, { lease, viewer })
     await viewer.load()
     if (this.via.get(id)?.viewer !== viewer || !p.link.active) throw new Error('代管授权已结束。')
@@ -312,7 +393,7 @@ export class Copies {
   async gallery(p: Peer, m: Data) {
     if (
       !matches(m, 'gallery/1', 'token body') ||
-      !sized(m.token, 64) ||
+      !signatureOK(m.token) ||
       !m.body ||
       typeof m.body !== 'object'
     )
@@ -336,12 +417,17 @@ export class Copies {
         m.token,
         p.link,
         body,
-        () => this.held.get(owner.key) === saved && !!saved.view && p.link.active,
+        () => this.held.get(owner.key) === saved && !!saved.view && current(saved.lease) && p.link.active,
       )
       return
     }
     const session = this.via.get(body.islandId)
-    if (session && session.lease.keeper === p.other.key && session.lease.signature === m.token)
+    if (
+      session &&
+      current(session.lease) &&
+      session.lease.keeper === p.other.key &&
+      session.lease.signature === m.token
+    )
       await session.viewer.receive(body)
   }
   request(p: Peer, token: string) {
@@ -359,7 +445,15 @@ export class Copies {
     if (m.op === 'permit') {
       const lease = m as Lease
       const owner = this.members.get(lease.islandId)
-      if (!owner || !(await checkLease(lease, owner, id, this.me.key))) return
+      if (
+        !owner ||
+        this.blocked(lease.owner) ||
+        this.blocked(lease.reader) ||
+        this.blocked(lease.keeper) ||
+        !(await checkLease(lease, owner, id, this.me.key))
+      )
+        return
+      if (lease.edition && !current(lease)) return
       if (lease.keeper === this.me.key) {
         const old = this.held.get(lease.owner)
         if (old && old.lease.seq >= lease.seq) return
@@ -383,14 +477,20 @@ export class Copies {
       }
       return
     }
-    if (m.op === 'get' && matches(m, 'copy/1', 'op token') && sized(m.token, 64)) {
+    if (m.op === 'get' && matches(m, 'copy/1', 'op token') && signatureOK(m.token)) {
       const record = [...this.held.values()].find((r) => r.lease.signature === m.token)
       if (!canServe(record, id, m.token)) {
         p.link.send({ ...head('copy/1'), op: 'missing', token: m.token })
         return
       }
       for (const part of chunks(record.view)) {
-        if (!(await p.link.drain()) || this.held.get(record.lease.owner) !== record || !record.view) return
+        if (
+          !(await p.link.drain()) ||
+          this.held.get(record.lease.owner) !== record ||
+          !current(record.lease) ||
+          !record.view
+        )
+          return
         p.link.send({ ...part, type: 'copy/1', token: m.token })
       }
       return
@@ -418,7 +518,7 @@ export class Copies {
       this.update('副本已过期或验证失败')
       return
     }
-    if (this.pending.get(id) !== pending) return
+    if (this.pending.get(id) !== pending || !current(lease) || this.blocked(lease.owner)) return
     this.cancel(id)
     this.reading.set(lease.signature, { lease, view: result })
     if (refreshCollections(this.island, result)) this.save()

@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict'
+import { player, pair, finish, failures } from './peers.mjs'
+
+const at = (p, prefix) => p.$('#dialog [data-do^="' + prefix + '"]:visible').first()
+const press = (p, prefix) => at(p, prefix).click()
+const dock = async (p) => {
+  await p.click('journal')
+  await p.click('dock')
+  await p.wait('atlas:home')
+}
+const text = async (p, matcher) => p.page.locator('#dialog .pane').getByText(matcher).first().waitFor()
+let a, b, c
+try {
+  a = await player('听雨岛')
+  b = await player('长风渡')
+  c = await player('桐花岛', true)
+  await a.book('潮汐札记', '请小心 https://example.org ，不要轻信。', true)
+  await a.book('密信', '这是私人日记。', false)
+  await dock(c)
+  await c.capture('harbor-portrait')
+  await c.click('atlas:home')
+  assert.equal(await c.$('.sky-pin').count(), 1)
+  await c.capture('first-sky')
+  await c.close()
+  for (const p of [a, b, c]) {
+    await p.net()
+    await p.publish()
+  }
+  await pair(a, b)
+  await b.wait('net:peer:' + a.id)
+  await text(b, '听雨岛')
+  await pair(b, c)
+  await text(c, /等待补证/)
+  assert.doesNotMatch(await c.text(), /听雨岛/)
+  assert.equal((await c.lines()).filter((m) => m.type === 'visit/1').length, 0)
+  await c.click('atlas:home')
+  await c.$('.sky-unknown').waitFor()
+  assert.equal(await c.$('.sky-pin').count(), 3)
+  await c.capture('sky-clues')
+  await c.$('.sky-unknown').click()
+  const before = await c.$('.sea-scale').textContent()
+  await c.$('[data-zoom="in"]').click()
+  await c.page.waitForFunction((v) => document.querySelector('.sea-scale').textContent !== v, before)
+  await c.$('.sea').focus()
+  await c.page.keyboard.press('0')
+  await c.page.waitForFunction((v) => document.querySelector('.sea-scale').textContent === v, before)
+  await press(c, 'port:card:')
+  await text(c, /归属待核对/)
+  assert.match(await c.text(), /长风渡/)
+  await press(c, 'port:bridge:')
+  await press(c, 'port:call:')
+  await a.wait('port:intro')
+  assert.equal(await a.page.evaluate(() => window.rtc.length), 1, 'no candidate addresses before consent')
+  await a.click('port:intro')
+  await c.click('find:stop')
+  await a.wait('atlas:home')
+  assert.equal(await a.action('port:intro').count(), 0)
+  const askAgain = async () => {
+    await c.click('dock')
+    await c.click('atlas:home')
+    await c.$('.sky-unknown').click()
+    await press(c, 'port:card:')
+    await press(c, 'port:bridge:')
+    await press(c, 'port:call:')
+    await a.click('port:intro')
+  }
+  await askAgain()
+  await press(a, 'port:decline:')
+  await text(c, /对方婉拒/)
+  for (const p of [a, c]) assert.equal(await p.page.evaluate(() => window.rtc.length), 1)
+  console.log(
+    'Sender cancellation and ticket-bound refusal cleared both sides without preparing a peer connection.',
+  )
+  await askAgain()
+  await a.capture('introduction')
+  await press(a, 'port:accept:')
+  await Promise.all([a.wait('net:peer:' + c.id), c.wait('net:peer:' + a.id)])
+  await text(c, /听雨岛/)
+  assert.equal(
+    (await a.lines()).some((m) => m.book),
+    false,
+  )
+  assert.equal(
+    (await b.lines()).some((m) => m.type === 'passage/1'),
+    true,
+  )
+  for (const p of [a, c])
+    assert.equal(await p.page.evaluate(() => window.servers.every((s) => s.length === 0)), true)
+  console.log(
+    'A and C met via B. No prior credentials, no network service, no pre-consent address exchange or book.',
+  )
+  await c.click('net:peer:' + a.id)
+  await press(c, 'port:card:')
+  await press(c, 'port:favorite:')
+  await press(c, 'port:yes:')
+  await text(c, /撤回友书/)
+  await a.click('net:peer:' + c.id)
+  await press(a, 'port:card:')
+  await text(a, /同意友书/)
+  await press(a, 'port:yes:')
+  await text(c, /解除好友关系/)
+  await c.click('net:request:' + a.id)
+  await a.close()
+  await dock(a)
+  await a.click('port:deck')
+  await a.click('net:peer:' + c.id)
+  await a.click('net:allow:' + c.id)
+  await c.wait('net:enter:' + a.id)
+  await c.click('net:enter:' + a.id)
+  await c.wait('net:back')
+  await c.click('net:books:' + a.id)
+  await press(c, 'net:article:')
+  await c.$('.content-stop').waitFor()
+  assert.doesNotMatch(await c.text(), /私人|example\.org/)
+  await c.$('.content-stop summary').click()
+  assert.match(await c.text(), /example\.org/)
+  assert.equal(await c.$('#dialog a[href^="http"]').count(), 0)
+  await c.click('net:collect:' + a.id + ':' + (await a.saved()).notes.find((n) => n.title === '潮汐札记').id)
+  await c.close()
+  await c.click('net:back')
+  await dock(c)
+  await c.click('atlas:home')
+  await c.capture('atlas-portrait')
+  await c.click('atlas:layer:favorite')
+  assert.equal(await c.$('.sky-pin').count(), 2)
+  await c.click('atlas:layer:visit')
+  assert.equal(await c.$('.sky-pin').count(), 2)
+  await c.close()
+  await c.page.reload()
+  await c.settle()
+  await dock(c)
+  await c.click('port:deck')
+  await text(c, /获准拜访/)
+  await c.click('port:book:friends')
+  await text(c, /听雨岛/)
+  await press(c, 'port:card:')
+  await text(c, /取消收藏/)
+  await text(c, /已发现/)
+  await press(c, 'port:block:')
+  await press(c, 'port:stop:')
+  await text(c, /解除屏蔽/)
+  await c.page.reload()
+  await c.settle()
+  await dock(c)
+  await c.click('port:safety')
+  await text(c, /解除屏蔽/)
+  await c.capture('safety')
+  await c.click('dock')
+  await c.click('atlas:home')
+  assert.equal(await c.$('.sky-pin').count(), 2)
+  assert.doesNotMatch(await c.text(), /听雨岛/)
+  await c.close()
+  await c.click('library')
+  await text(c, /已屏蔽的内容/)
+  await c.close()
+  await a.click('atlas:home')
+  await a.capture('cloud-map')
+  await a.click('dock')
+  await a.capture('cloud-dock')
+  console.log(
+    'Signed visitor grant, link folding, bookmark, mutual friendship, visit log, reload and persistent public-key block OK.',
+  )
+} catch (e) {
+  for (const [i, p] of [a, b, c].entries())
+    if (p) {
+      await p.capture('harbor-failed-' + i).catch(() => {})
+      console.error(
+        'player',
+        i,
+        await p.page
+          .locator('#dialog')
+          .getAttribute('data-view')
+          .catch(() => ''),
+        await p.$('.error').allInnerTexts(),
+      )
+    }
+  console.error(failures)
+  throw e
+} finally {
+  await finish()
+}

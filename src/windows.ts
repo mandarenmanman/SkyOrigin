@@ -27,6 +27,8 @@ const scenes: Record<string, number> = {
   recipe: 5,
   story: 5,
   dock: 6,
+  port: 6,
+  trade: 6,
   net: 6,
   relay: 6,
   world: 6,
@@ -51,6 +53,9 @@ const badges: Record<string, string> = {
   relocate: 'book',
   reflect: 'pen',
   dock: 'compass',
+  atlas: 'compass',
+  port: 'island',
+  trade: 'bag',
   net: 'compass',
   relay: 'compass',
   world: 'island',
@@ -83,6 +88,10 @@ export function renderWindow(dialog: HTMLDialogElement, p: Pane, screen: string)
   const landscape = view === 'resident' ? people[arg as Role].place : view
   const index = scenes[landscape] ?? 7
   const short =
+    view === 'atlas' ||
+    view === 'dock' ||
+    view === 'trade' ||
+    view === 'port' ||
     (view === 'duty' && !['history', 'leave'].includes(arg)) ||
     ['photo', 'look', 'confirm', 'plan'].includes(view) ||
     (view === 'net' && ['pictures', 'article', 'pair', 'books'].includes(arg)) ||

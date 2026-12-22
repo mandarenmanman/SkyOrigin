@@ -1,3 +1,5 @@
+import { publicBytes } from '../net/secure.ts'
+import { signatureOK } from '../net/identity.ts'
 import { safeId } from '../ids.ts'
 import { readSignal } from '../net/direct.ts'
 import {
@@ -13,23 +15,23 @@ import {
 } from '../net/protocol.ts'
 import { nowSeconds } from './entry.ts'
 
-const wire = 'SkyOrigin/Signal-1'
+const wire = 'SkyOrigin/Signal-2'
 export const limit = 65536
-export const loginFields = (id: string, client: string, salt: string, world: string, m: Member) => [
-  wire,
-  'login',
-  id,
-  client,
-  salt,
-  world,
-  m.islandId,
-  m.key,
-]
+export const loginFields = (
+  id: string,
+  client: string,
+  salt: string,
+  world: string,
+  m: Member,
+  exchange: string,
+  cipher: string,
+) => [wire, 'login', id, client, salt, world, m.islandId, m.key, exchange, cipher]
 export type Hello = {
   op: 'node'
   client: string
   salt: string
   id: string
+  exchange: string
   capability: 'signal'
   ttl: number
   capacity: number
@@ -44,9 +46,10 @@ export const greeting = (m: Omit<Hello, 'signature'>) => [
   m.capability,
   m.ttl,
   m.capacity,
+  m.exchange,
 ]
 export async function checkHello(m: unknown, id: string, client: string): Promise<boolean> {
-  if (!exact(m, 'op client salt id capability ttl capacity signature')) return false
+  if (!exact(m, 'op client salt id capability ttl capacity exchange signature')) return false
   const hello = m as Hello
   return (
     hello.op === 'node' &&
@@ -54,6 +57,7 @@ export async function checkHello(m: unknown, id: string, client: string): Promis
     hello.id === id &&
     sized(client, 16) &&
     sized(hello.salt, 16) &&
+    sized(hello.exchange, publicBytes) &&
     hello.capability === 'signal' &&
     positive(hello.ttl) &&
     hello.ttl <= 3600 &&
@@ -121,7 +125,7 @@ export async function validKnock(value: unknown, node: string, world = worldId, 
     m.from !== m.owner &&
     m.islandId !== m.target &&
     sized(m.owner, 32) &&
-    sized(m.permit, 64) &&
+    signatureOK(m.permit) &&
     positive(m.deadline) &&
     m.deadline > now &&
     m.deadline <= now + 120 &&

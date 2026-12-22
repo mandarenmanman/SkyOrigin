@@ -1,9 +1,11 @@
-import { generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure'
+import { type Event } from 'nostr-tools/pure'
 import type { TurnAccess } from '../net/turn.ts'
 import type { Harbor } from '../net/harbor.ts'
 import { nowSeconds } from '../relay/entry.ts'
+import { carry, type Passage } from './passage.ts'
 import { LiveNode } from './transport.ts'
 import {
+  discoveryKeys,
   announce,
   checkEvent,
   deliver,
@@ -23,8 +25,9 @@ type Hooks = {
 }
 
 export class Room {
-  readonly secret = generateSecretKey()
-  readonly pub = getPublicKey(this.secret)
+  private readonly keys = discoveryKeys()
+  readonly pub = this.keys.pub
+  readonly passage?: Passage
   readonly scope: Scope
   readonly nodes: LiveNode[]
   readonly peers = new Map<string, Beacon>()
@@ -56,7 +59,9 @@ export class Room {
     turn?: TurnAccess,
     reconnect = false,
     until = nowSeconds() + 600,
+    passage?: Passage,
   ) {
+    this.passage = passage
     this.until = until
     this.reconnect = reconnect
     this.h = h
@@ -82,12 +87,19 @@ export class Room {
         }),
     )
   }
+  arrive(raw: unknown) {
+    if (this.passage) this.enqueue(raw)
+  }
   open() {
+    if (this.passage) {
+      if (this.passage.initial) this.enqueue(this.passage.initial)
+      this.broadcast()
+    }
     for (const n of this.nodes) n.open(this.pub, [...this.topics])
     this.timer = window.setInterval(() => this.tick(), 2000)
   }
   get connected() {
-    return this.nodes.some((n) => n.ready)
+    return this.passage ? this.passage.via.link.active : this.nodes.some((n) => n.ready)
   }
   get enabled() {
     return !this.stopped && nowSeconds() < this.until && this.h.mode !== 'closed' && !this.h.shop.watching
@@ -101,6 +113,7 @@ export class Room {
     if (this.connected && now >= this.heartbeat) this.broadcast()
   }
   private publish(e: Event) {
+    if (this.passage) return carry(this.passage, this.h.me, e)
     let ok = false
     for (const n of this.nodes) if (n.publish(e)) ok = true
     return ok
@@ -110,9 +123,9 @@ export class Room {
     if (!justOpened || !this.heartbeat) this.heartbeat = nowSeconds() + 28
     for (const route of this.routes.values()) this.here(route, justOpened)
   }
-  private here(route: Route, justOpened?: LiveNode) {
+  private here(route: Route, justOpened?: LiveNode, reply = false) {
     if (!this.enabled) return
-    void announce(this.h.me, this.secret, route, 'here', ++this.seq, nowSeconds())
+    void announce(this.h.me, this.keys, route, reply ? 'reply' : 'here', ++this.seq, nowSeconds())
       .then((e) => {
         if (!this.enabled) return
         if (justOpened) justOpened.publish(e)
@@ -150,17 +163,29 @@ export class Room {
     if (e.tags[0][0] === 'p') {
       const peer = this.peers.get(e.pubkey)
       if (!peer || peer.until <= now) return
-      const msg = openPacket(e, this.secret, peer, now)
+      const msg = openPacket(e, this.keys, peer, now)
       if (msg) await this.hooks.receive(peer, msg)
       return
     }
     const route = this.routes.get(e.tags[0][1])!
     const peer = await readBeacon(e, route)
     if (!peer || !this.enabled || !this.h.compatible(peer)) return
+    if (
+      this.passage &&
+      ((this.passage.initial && peer.pub !== this.passage.initial.pubkey) ||
+        (this.peers.size && !this.peers.has(peer.pub)))
+    )
+      return
     const last = this.latest.get(peer.pub)
     if (last ? last.seq >= peer.seq : this.latest.size >= 128) return
     const prev = this.peers.get(peer.pub)
-    if (prev && (peer.topic !== prev.topic || peer.key !== prev.key || peer.islandId !== prev.islandId))
+    if (
+      prev &&
+      (peer.topic !== prev.topic ||
+        peer.key !== prev.key ||
+        peer.islandId !== prev.islandId ||
+        (peer.op !== 'bye' && (peer.verifyKey !== prev.verifyKey || peer.exchange !== prev.exchange)))
+    )
       return
     this.latest.set(peer.pub, { seq: peer.seq, until: now + liveSeconds + 30 })
     if (peer.op === 'bye') return this.drop(peer.pub)
@@ -168,12 +193,14 @@ export class Room {
     this.peers.set(peer.pub, peer)
     if (prev) return
     // A late subscriber missed our last heartbeat. Answer once, coalescing arrivals.
-    if (!this.answers.has(route.topic))
+    // A signed reply is itself evidence this route has just been announced.
+    // Don't bounce another full pair of delegated public keys back.
+    if (peer.op === 'here' && !this.answers.has(route.topic))
       this.answers.set(
         route.topic,
         window.setTimeout(() => {
           this.answers.delete(route.topic)
-          this.here(route)
+          this.here(route, undefined, true)
         }, 180),
       )
     this.hooks.change()
@@ -191,13 +218,7 @@ export class Room {
     )
       return false
     return this.publish(
-      deliver(
-        this.secret,
-        peer.pub,
-        peer.topic,
-        packet,
-        packet.op === 'request' ? packet.deadline - callSeconds : now,
-      ),
+      deliver(this.keys, verified, packet, packet.op === 'request' ? packet.deadline - callSeconds : now),
     )
   }
   close() {
@@ -209,7 +230,7 @@ export class Room {
     this.peers.clear()
     const finish = () => {
       for (const n of this.nodes) n.close()
-      this.secret.fill(0)
+      this.keys.destroy()
       for (const r of this.routes.values()) r.secret?.fill(0)
     }
     if (!this.connected) return finish()
@@ -217,7 +238,7 @@ export class Room {
     const deadline = window.setTimeout(finish, 500)
     void Promise.allSettled(
       [...this.routes.values()].map(async (r) => {
-        this.publish(await announce(this.h.me, this.secret, r, 'bye', ++this.seq, nowSeconds()))
+        this.publish(await announce(this.h.me, this.keys, r, 'bye', ++this.seq, nowSeconds()))
       }),
     ).finally(() => {
       clearTimeout(deadline)

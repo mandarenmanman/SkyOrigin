@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { sampleEcho, quantile } from './latency.mjs'
 import { createServer, connect } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fixture } from './relay-fixture.mjs'
@@ -9,6 +10,8 @@ import { startTurn } from '../scripts/turn-process.mjs'
 
 // Disconnect the forwarding sockets, not the browsers. The original TURN
 // instance and its credentials remain valid. The local test never needs WAN.
+const oneWay = Number(process.env.SKY_TEST_ONE_WAY_MS ?? 0)
+assert.ok(Number.isInteger(oneWay) && oneWay >= 0 && oneWay <= 100)
 async function gate(port) {
   const sockets = new Set()
   const server = createServer((a) => {
@@ -21,7 +24,30 @@ async function gate(port) {
         ;(s === a ? b : a).destroy()
       })
     }
-    a.pipe(b).pipe(a)
+    if (!oneWay) a.pipe(b).pipe(a)
+    else {
+      // Test-only fixed propagation delay on the guest's two TCP directions.
+      // Queue writes in order without charging the delay once per chunk.
+      const forward = (source, dest) => {
+        const timers = new Set()
+        source.on('data', (chunk) => {
+          const t = setTimeout(() => {
+            timers.delete(t)
+            if (!dest.destroyed && !dest.write(chunk)) source.pause()
+          }, oneWay)
+          timers.add(t)
+        })
+        dest.on('drain', () => source.resume())
+        source.on('end', () => {
+          setTimeout(() => dest.end(), oneWay)
+        })
+        source.on('close', () => {
+          for (const timer of timers) clearTimeout(timer)
+        })
+      }
+      forward(a, b)
+      forward(b, a)
+    }
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -83,6 +109,36 @@ async function verifyPath(p, transport) {
   })
   assert.deepEqual(r, ['relay', 'relay', 'relay', transport])
 }
+const chooseFirst = (p, prefix) =>
+  p
+    .$('#dialog [data-do^="' + prefix + '"]:visible')
+    .first()
+    .click()
+const stock = async (p) => {
+  const { wood, wheat } = (await p.saved()).stock
+  return [wood, wheat]
+}
+async function shipment(a, b) {
+  await a.click('dock')
+  await a.click('trade:home')
+  await a.click('trade:new')
+  await a.$('#buyer').selectOption(b.id)
+  await a.click('trade:add')
+  await chooseFirst(a, 'trade:send:')
+  await b.page.waitForFunction(
+    () => !!JSON.parse(localStorage.getItem('skyorigin.home.pq1')).freight?.orders.length,
+  )
+  await a.close()
+  await a.net()
+}
+async function readyToPay(b) {
+  await b.close()
+  await b.click('journal')
+  await b.click('dock')
+  await b.click('trade:ledger')
+  await chooseFirst(b, 'trade:order:')
+  await chooseFirst(b, 'trade:take:')
+}
 async function visit(a, b) {
   await a.click('net:peer:' + b.id)
   await a.click('net:request:' + b.id)
@@ -101,15 +157,27 @@ try {
   const a = await player('重连甲', false, undefined, f)
   const b = await player('重连乙', true, undefined, f)
   for (const p of [a, b]) {
+    await p.click('pause')
     await p.net()
     await p.click('find:home')
   }
   await pair(a, b, 1)
   await Promise.all([verifyPath(a, 'udp'), verifyPath(b, 'tcp')])
+  await shipment(a, b)
   await visit(a, b)
+  await readyToPay(b)
   console.log('Connected, visitor admitted, cutting only the guest TCP path')
   const at = Date.now()
   gateB.cut()
+  await chooseFirst(b, 'trade:buy:')
+  const pending = (await b.saved()).freight.orders[0].deal
+  assert.equal(pending.taken, 1)
+  assert.equal(pending.receipt, '')
+  assert.equal((await a.saved()).freight.orders[0].deal.taken, null)
+  assert.deepEqual(await stock(b), [14, 5])
+  assert.deepEqual(await stock(a), [10, 6])
+  await b.close()
+  await b.net()
   for (const p of [a, b]) {
     await p.page.waitForFunction(
       () => window.rtc.length >= 2 && window.rtc[1].connectionState === 'connected',
@@ -124,6 +192,18 @@ try {
   }
   console.log('Fresh identity checks after network interruption in', Date.now() - at, 'ms')
   await Promise.all([verifyPath(a, 'udp'), verifyPath(b, 'tcp')])
+  for (const p of [a, b])
+    await p.page.waitForFunction(
+      () => !!JSON.parse(localStorage.getItem('skyorigin.home.pq1')).freight.orders[0].deal.receipt,
+    )
+  const settled = (await a.saved()).freight.orders[0].deal
+  assert.equal(settled.decision, pending.decision)
+  assert.deepEqual(settled, (await b.saved()).freight.orders[0].deal)
+  assert.deepEqual(await stock(a), [10, 7])
+  assert.deepEqual(await stock(b), [14, 5])
+  console.log(
+    'Payment signed during transport outage, delivered after reconnection and credited exactly once.',
+  )
   assert.equal(await a.action('net:back').count(), 0)
   if (!(await a.action('net:peer:' + b.id).count())) await a.net()
   await a.click('net:peer:' + b.id)
@@ -131,12 +211,31 @@ try {
   assert.equal(await a.action('net:enter:' + b.id).count(), 0)
   await a.click('net:chart')
   await a.click('net:metrics')
+  await a.page
+    .getByText(/后量子混合加密 · 双签名已核验/)
+    .first()
+    .waitFor()
   await a.click('net:measure')
   await a.page
     .getByText(/消息往返 · \d+ ms/)
     .first()
     .waitFor()
+  console.log(
+    await a.page
+      .getByText(/消息往返 · \d+ ms/)
+      .first()
+      .innerText(),
+  )
   await a.page.getByText('已自动重连并重新核验身份', { exact: false }).first().waitFor()
+  if (oneWay) {
+    await delay(300)
+    const rtt = await sampleEcho(a.page, 12)
+    assert.ok(quantile(rtt, 0.5) >= 2 * oneWay - 3)
+    console.log(
+      'Local TCP timing',
+      JSON.stringify({ oneWay, rtt, median: quantile(rtt, 0.5), p95: quantile(rtt, 0.95) }),
+    )
+  }
   await a.click('net:chart')
   await visit(a, b)
   await a.click('net:back')

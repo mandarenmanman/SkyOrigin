@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { player, finish } from './peers.mjs'
 import { projectShift } from '../src/duty/shift.ts'
-const storageKey = 'skyorigin.home.v1'
+const storageKey = 'skyorigin.home.pq1'
 let actor
 const start = async (p, minutes = 420) => {
   await p.click('journal')
@@ -48,7 +48,7 @@ try {
       await p.page.evaluate(() => {
         const write = Storage.prototype.setItem
         Storage.prototype.setItem = function (key, value) {
-          if (key === 'skyorigin.home.v1' && JSON.parse(value).duty?.seq === 1)
+          if (key === 'skyorigin.home.pq1' && JSON.parse(value).duty?.seq === 1)
             throw new DOMException('test', 'QuotaExceededError')
           return write.call(this, key, value)
         }
@@ -69,7 +69,9 @@ try {
           .click({ timeout: 3500 })
           .catch(() => {}),
       ])
-      await p.page.waitForFunction(() => JSON.parse(localStorage.getItem('skyorigin.home.v1')).duty.seq === 1)
+      await p.page.waitForFunction(
+        () => JSON.parse(localStorage.getItem('skyorigin.home.pq1')).duty.seq === 1,
+      )
       await p.page.reload()
       await p.settle()
       await twin.close()

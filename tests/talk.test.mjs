@@ -78,12 +78,11 @@ function harness() {
   return { clients, connect, disconnect, flush, invite, sent }
 }
 test('公开协议三份聊天样例验签，私聊绑定双向随机数，拒绝改字', async () => {
-  const examples = [
-    ...(await readFile(new URL('../PROTOCOL.md', import.meta.url), 'utf8')).matchAll(
-      /```json\s+([\s\S]+?)\s+```/g,
-    ),
-  ].map((x) => JSON.parse(x[1]))
+  const examples = JSON.parse(
+    await readFile(new URL('../docs/protocol-examples.json', import.meta.url), 'utf8'),
+  )
   const session = ['lAoRce4C_Dg8PagOZ2g97w', 'vL8W3zV1O_7QtMnhwkaqJg']
+  assert.equal(examples.filter((x) => ['chat/1', 'group/1'].includes(x.type)).length, 3)
   for (const m of examples.filter((x) => ['chat/1', 'group/1'].includes(x.type))) {
     assert.ok(await checkLetter(m, session, 'world-01'))
     assert.equal(await checkLetter({ ...m, id: nonce() }, session, 'world-01'), false)

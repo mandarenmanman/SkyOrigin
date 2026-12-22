@@ -1,3 +1,9 @@
+import { Atlas } from '../port/atlas'
+import { dockPane } from '../port/dock'
+import { portAction, portPage } from '../port/panes'
+import { tradePage, tradeAction, updateLoad } from '../trade/panes'
+import { current, type Reading } from './copies'
+import { identity } from './vault'
 import { Harbor, type Mode, type Peer } from './harbor'
 import { RelayViews } from '../relay/panes'
 import { findAction, findPane } from '../discovery/panes'
@@ -28,6 +34,8 @@ type Hooks = {
 
 export class PortController {
   harbor: Harbor
+  atlas = new Atlas()
+  private touring?: Reading
   private relay: RelayViews
   private ready?: Promise<void>
   private home: Island
@@ -49,10 +57,22 @@ export class PortController {
     return !!this.view
   }
   private get shelf() {
+    if (this.touring)
+      return (
+        'net:edition:' +
+        this.harbor.byKey(this.touring.lease.keeper)?.other.islandId +
+        ':' +
+        this.touring.lease.signature
+      )
     return this.outside ? 'net:books:' + this.outside.other.islandId : 'preview:books:' + this.home.id
   }
   get knocking() {
     return (
+      !!this.harbor.introductions?.invite ||
+      !!this.harbor.logbook.unread ||
+      !!this.harbor.logbook.requests ||
+      !!this.harbor.trade?.unread ||
+      !!this.harbor.post?.unread ||
       !!this.harbor.relay?.contact.incoming ||
       !!this.harbor.finder?.incoming ||
       !!this.harbor.chats?.inbox.size ||
@@ -82,6 +102,29 @@ export class PortController {
       }
     }
   }
+  async restoreReading() {
+    const me = this.harbor.certified?.me ?? (await identity(this.home.id))
+    await this.harbor.logbook.load(me)
+  }
+  private display(screen: string, fresh = false) {
+    const h = this.harbor
+    this.badge()
+    if (screen.startsWith('atlas:')) {
+      this.hooks.show(screen, this.atlas.pane(h, screen, fresh))
+      this.atlas.mount(this.home.motion)
+    } else if (screen === 'dock') this.hooks.show(screen, dockPane(this.home, h))
+    else if (screen === 'find:home') this.hooks.show(screen, findPane(h, screen))
+    else if (screen.startsWith('trade:')) {
+      this.hooks.show(screen, tradePage(h, this.home, screen))
+      if (screen.startsWith('trade:new')) {
+        updateLoad(h)
+        document
+          .getElementById('load-preview')
+          ?.closest('.pane')
+          ?.addEventListener('change', () => updateLoad(h))
+      }
+    } else this.hooks.show(screen, portPage(h, screen, this.sailing))
+  }
   private show(screen: string) {
     this.hooks.show(
       screen,
@@ -92,6 +135,15 @@ export class PortController {
     if (message) this.hooks.info(message)
     this.badge()
     const peer = this.outside
+    if (
+      this.touring &&
+      (!current(this.touring.lease) ||
+        this.harbor.copies.reading.get(this.touring.lease.signature) !== this.touring)
+    ) {
+      this.returnHome()
+      this.hooks.info('本次代管接待已结束。')
+      return
+    }
     if (peer) {
       if (!peer.link.active || !peer.edition) {
         this.returnHome()
@@ -103,6 +155,23 @@ export class PortController {
       this.scene.dirty = true
     }
     const screen = this.hooks.screen()
+    if (screen === 'port:intro' && !this.harbor.introductions.invite) return this.display('dock')
+    if (screen === 'dock' || /^(port|trade|atlas):/.test(screen)) {
+      if (/^(port:(profile|safety|bridge|intro|write)|trade:(new|confirm))/.test(screen)) return
+      const y = document.querySelector('.pane')?.scrollTop || 0
+      const previous = document.activeElement as HTMLElement | null
+      const selected = document.querySelector<HTMLSelectElement>('#take')?.value
+      this.display(screen)
+      const pane = document.querySelector<HTMLElement>('.pane')
+      if (pane) pane.scrollTop = y
+      const picker = document.querySelector<HTMLSelectElement>('#take')
+      if (selected && picker) picker.value = selected
+      if (previous?.dataset.do)
+        pane
+          ?.querySelector<HTMLElement>('[data-do="' + CSS.escape(previous.dataset.do) + '"]')
+          ?.focus({ preventScroll: true })
+      return
+    }
     if (screen === 'find:home') {
       const y = document.querySelector('.pane')?.scrollTop ?? 0
       this.hooks.show(screen, findPane(this.harbor, screen))
@@ -157,6 +226,7 @@ export class PortController {
     const y = pane?.scrollTop ?? 0
     const selected = document.querySelector<HTMLSelectElement>('#reader,#collection')?.value
     const withPhotos = document.querySelector<HTMLInputElement>('#lease-photos')?.checked
+    const tour = document.querySelector<HTMLSelectElement>('#lease-tour')?.value
     this.show(screen)
     const next = document.querySelector('.pane')
     if (next) next.scrollTop = y
@@ -164,6 +234,8 @@ export class PortController {
     if (selected && picker) picker.value = selected
     const option = document.querySelector<HTMLInputElement>('#lease-photos')
     if (option && withPhotos) option.checked = true
+    const hours = document.querySelector<HTMLSelectElement>('#lease-tour')
+    if (hours && tour) hours.value = tour
   }
   private drawIsland(ed: PublicView) {
     this.view = ed
@@ -175,25 +247,29 @@ export class PortController {
       '<div class="placement sailing">' +
       key('net:back', '返回本岛', 'back', 'stud exit') +
       '<span>' +
-      esc(ed.name) +
-      (this.outside ? ' · 只读' : ' · 预览') +
+      esc(this.harbor.logbook.name(ed.name)) +
+      (this.touring ? ' · 代管副本' : this.outside ? ' · 只读' : ' · 预览') +
       '<br><small>点地面移动</small></span>' +
       key(this.shelf, '阅读公开书架', 'book') +
       '</div>'
     this.hooks.pins()
   }
-  private enter(p?: Peer) {
+  private enter(p?: Peer, copy?: Reading) {
+    if (copy && (!copy.lease.tourUntil || !current(copy.lease))) throw Error('这份授权不包括漫游，或已过期。')
+    this.touring = copy
+    if (copy) this.harbor.logbook.visit({ key: copy.lease.owner, islandId: copy.lease.islandId }, 'copy')
     if (p && !p.edition) return
     this.hooks.exit()
     this.outside = p
     this.avatar = { x: 448, y: 610, name: '我' }
     document.querySelector<HTMLElement>('#hud')!.hidden = true
     this.scene.reset()
-    this.drawIsland(p?.edition ?? project(this.home))
+    this.drawIsland(copy?.view ?? p?.edition ?? project(this.home))
     if (p) this.harbor.move(p, this.avatar.x, this.avatar.y)
   }
   private returnHome() {
     this.outside = undefined
+    this.touring = undefined
     this.view = undefined
     this.scene.s = this.home
     this.scene.guests = [...this.harbor.peers.values()].flatMap((p) => (p.visitor ? [p.visitor] : []))
@@ -201,14 +277,29 @@ export class PortController {
     this.scene.reset()
   }
   pins() {
-    return this.view?.lofts.map(([id, name, slot]) => ({ id: this.shelf + ':' + id, name, slot })) ?? []
+    return (
+      this.view?.lofts.map(([id, name, slot]) => ({
+        id: this.shelf + ':' + id,
+        name: this.harbor.logbook.name(name),
+        slot,
+      })) ?? []
+    )
   }
   async step(x: number, y: number, hit: string) {
     const p = this.outside
     if (!this.view) return
+    if (this.touring && !current(this.touring.lease)) return this.returnHome()
     const loft = this.view.lofts.find((l) => (l[2] === -1 ? hit === 'library' : hit === 'decor:' + l[2]))
     if (loft) return this.act(this.shelf + ':' + loft[0])
     if (this.view.decor.some(([i, k]) => k === 'gallery' && hit === 'decor:' + i)) {
+      if (this.touring) {
+        const lease = this.touring.lease
+        const owner = this.harbor.peers.get(lease.islandId)
+        const via = this.harbor.byKey(lease.keeper)
+        if (owner) return this.act('net:list:' + lease.islandId)
+        if (!lease.album || !via) return this.hooks.info('本次代管未提供明信片。')
+        return this.act('net:archive:' + via.other.islandId + ':' + lease.signature)
+      }
       if (!p) return this.act('preview:photos')
       if (p.link.features.includes('postcard/1')) return this.act('net:list:' + p.other.islandId)
     }
@@ -258,6 +349,17 @@ export class PortController {
     }
     await this.init()
     const h = this.harbor
+    if (!screen.startsWith('net:review:')) h.logbook.glance.clear()
+    if (screen === 'dock' || screen.startsWith('atlas:')) return this.display(screen, true)
+    if (screen.startsWith('port:')) {
+      if (screen.startsWith('port:stop:')) this.cache = undefined
+      return this.display(await portAction(h, screen), true)
+    }
+    if (screen.startsWith('trade:')) {
+      const next = await h.trade.serialize(() => tradeAction(h, screen))
+      this.hooks.change()
+      return this.display(next)
+    }
     if (screen.startsWith('find:')) {
       const next = await findAction(h, screen)
       return this.hooks.show(next, findPane(h, next))
@@ -305,6 +407,7 @@ export class PortController {
             p,
             document.querySelector<HTMLSelectElement>('#reader')!.value,
             document.querySelector<HTMLInputElement>('#lease-photos')?.checked,
+            Number(document.querySelector<HTMLSelectElement>('#lease-tour')?.value ?? 0),
           )
         return this.show('net:copies')
       case 'revoke':
@@ -313,9 +416,29 @@ export class PortController {
       case 'fetch':
         if (p) h.copies.request(p, arg)
         return this.show('net:copies')
+      case 'tour': {
+        const r = h.copies.reading.get(arg)
+        if (!p || !r || p.other.key !== r.lease.keeper || !current(r.lease)) throw Error('代管授权已结束。')
+        return this.enter(undefined, r)
+      }
+      case 'clip': {
+        const line = p?.edition?.recommendations.find((r) => r[0] === arg)
+        if (!p || !line || line[3] === h.me.key) throw Error('出处已更新，请重新阅读。')
+        await h.logbook.reference({ islandId: line[2], key: line[3] }, line[4], p.other.key)
+        return this.show('net:reference:' + id + ':' + arg)
+      }
+      case 'source':
+        if (p) h.findSource(p, arg)
+        return this.show('net:reference:' + id + ':' + arg)
       case 'saveCopy': {
         const r = h.copies.reading.get(arg)
-        if (!p || !r || !collect(this.home, r.view, screen.split(':')[4], 'home'))
+        if (
+          !p ||
+          !r ||
+          !current(r.lease) ||
+          p.other.key !== r.lease.keeper ||
+          !collect(this.home, r.view, screen.split(':')[4], 'home')
+        )
           throw new Error('这份副本已失效或已收藏。')
         this.hooks.change()
         return this.show('net:edition:' + id + ':' + arg)
@@ -390,13 +513,34 @@ export class PortController {
         this.cache = undefined
         ;(p?.viewer ?? h.copies.via.get(id)?.viewer)?.list()
         return this.show('net:pictures:' + id)
+      case 'review': {
+        const op = screen.split(':')[4]
+        const viewer = p?.viewer ?? h.copies.via.get(id)?.viewer
+        const cache = viewer?.cache ?? this.cache
+        if (
+          !cache ||
+          cache.index.islandId !== id ||
+          !cache.index.items.some(([hash]) => hash === arg) ||
+          !['peek', 'keep', 'hide', 'reset'].includes(op)
+        )
+          throw Error('请重新核对图片目录。')
+        if (op === 'keep' && !cache.files[arg]) throw Error('看过图片后才能认可。')
+        await h.logbook.review(cache.index.owner, arg, op as 'peek' | 'keep' | 'hide' | 'reset')
+        if (op === 'peek') viewer?.show(arg)
+        if (op === 'hide') {
+          if (viewer?.selected === arg) viewer.cancel()
+          delete cache.files[arg]
+          await saveRecord('album:' + h.me.key + ':' + cache.index.owner, cache)
+        }
+        return this.show('net:pictures:' + id + ':' + arg)
+      }
       case 'picture':
         ;(p?.viewer ?? h.copies.via.get(id)?.viewer)?.show(arg)
         return this.show('net:pictures:' + id + ':' + arg)
       case 'cache':
       case 'clear': {
         const member = h.chart.members.get(id)
-        if (!member) return
+        if (!member || h.logbook.blocked.has(member.key)) return
         const viewer = p?.viewer ?? h.copies.via.get(id)?.viewer
         if (viewer) {
           if (op === 'clear') await viewer.clear()

@@ -1,6 +1,7 @@
 // Offline, rootless Linux test. Both clients reach the hub over independent veth
 // links. Their gateway has no upstream route. Peer networks are explicitly unreachable.
 // Only the outer launcher runs in the ordinary network namespace.
+import { quantile } from './latency.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { readFileSync, readlinkSync } from 'node:fs'
@@ -239,6 +240,35 @@ async function exercise(players, lab, transport) {
       ...after,
       visitBytes: after.bytes - before.bytes,
     })
+    step = 'harbor-chart'
+    const [seller, buyer] = await both('harbor-chart')
+    step = 'harbor-friend'
+    await a('harbor-ask')
+    await b('harbor-friend')
+    step = 'harbor-load'
+    await a('harbor-load', y.id)
+    step = 'harbor-take'
+    await b('harbor-take')
+    step = 'harbor-paid'
+    const [paid, received] = await both('harbor-paid')
+    assert.equal(paid.receipt, received.receipt)
+    assert.deepEqual(paid.stock, [seller[0] - 2, seller[1] + 1])
+    assert.deepEqual(received.stock, [buyer[0] + 2, buyer[1] - 1])
+    for (const p of await both('pair', randomUUID()))
+      assert.deepEqual([p.local, p.remote, p.relayProtocol], ['relay', 'relay', transport])
+    for (const client of await info()) assert.deepEqual(client.issues, [])
+    step = 'harbor-latency'
+    const rtt = await a('harbor-latency')
+    assert.equal(rtt.length, 12)
+    console.log(
+      'Encrypted game echo ' + transport,
+      JSON.stringify({ rtt, median: quantile(rtt, 0.5), p95: quantile(rtt, 0.95) }),
+    )
+    console.log(
+      'Isolated harbor ' +
+        transport +
+        ': map, mutual friends, confirmed shipment, matching receipts and both stocks verified.',
+    )
   } catch (e) {
     console.error('Failure at', step)
     if (step !== 'launch')

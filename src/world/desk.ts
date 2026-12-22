@@ -15,7 +15,7 @@ const stamp = (b: Book) =>
   '<small>世界 ' + brief(b.genesis.world) + ' · 已确认 ' + b.log.length + ' 项变更</small>'
 function link(key: string, h: Harbor) {
   const member = [...h.chart.members.values()].find((m) => m.key === key)
-  const name = key === h.me.key ? '我' : member && h.chart.cards.get(member.islandId)?.name
+  const name = key === h.me.key ? '我' : member && h.name(member.islandId)
   return (name ? esc(name) + ' · ' : '') + brief(key)
 }
 function identities(b: Book) {
@@ -55,7 +55,7 @@ function status(h: Harbor, b: Book, s: State) {
     (p.kind === 'exit'
       ? '<p>退出不会归还邀请名额，也不能再次入会。</p>'
       : '<p>第 ' + p.slot + ' 泊位 · 第 ' + p.version + ' 版<br>受邀人　' + link(p.target, h) + '</p>') +
-    '<details><summary>核对完整公钥</summary>' +
+    '<details><summary>核对完整身份指纹</summary>' +
     [p.sender, p.target].map((k) => '<code class="fingerprint">' + esc(k) + '</code>').join('') +
     '</details></div>'
   )
@@ -114,7 +114,7 @@ function details(h: Harbor, b: Book, s: State): Pane {
   const member = s.citizens.get(h.me.key)
   const inGame = activeWorld()
   return {
-    title: esc(b.genesis.name),
+    title: esc(h.logbook.name(b.genesis.name)),
     back: inGame ? 'dock' : board,
     body:
       stamp(b) +
@@ -139,12 +139,12 @@ function incoming(h: Harbor, b: Book, s: State): Pane {
     back: board,
     body:
       '<h3>' +
-      esc(b.genesis.name) +
+      esc(h.logbook.name(b.genesis.name)) +
       '</h3>' +
       stamp(b) +
       status(h, b, s) +
       identities(b) +
-      hint('请与熟人核对公钥和世界编号。合并只保存他人的有效签名，仍需你单独决定是否签署。') +
+      hint('请与熟人核对身份指纹和世界编号。合并只保存他人的有效签名，仍需你单独决定是否签署。') +
       '<code class="fingerprint">' +
       esc(b.genesis.world) +
       '</code>' +
@@ -170,7 +170,9 @@ export class Desk {
     const show = (p: Pane) => this.present(view, p)
     const detail = () => this.present(page, details(h, r.book!, r.state!))
     const b = r.book
-    const friends = [...h.chart.members.values()].filter((m) => m.key !== me.key)
+    const friends = [...h.chart.members.values()].filter(
+      (m) => m.key !== me.key && !h.logbook.blocked.has(m.key),
+    )
     const option = (m: (typeof friends)[number]) =>
       '<option value="' + m.key + '">' + link(m.key, h) + '</option>'
     if (activeWorld() && op !== 'practice' && op !== 'switchBack') {
@@ -186,8 +188,12 @@ export class Desk {
           body:
             '<p>四位朋友一起创世。之后每位岛主一生可以直接邀请六人。当前在练习岛，物资和私藏不会带入新世界。</p>' +
             group(btn('world:new', '一起创世'), btn('world:import', '导入记录', 'alt')) +
-            list.map((w) => row('world:choose:' + w.id, esc(w.name), brief(w.id), item('island'))).join('') +
-            row('net:members', '登记测试伙伴', '建世界前交换成员凭证，核对公钥。', item('people')) +
+            list
+              .map((w) =>
+                row('world:choose:' + w.id, esc(h.logbook.name(w.name)), brief(w.id), item('island')),
+              )
+              .join('') +
+            row('net:members', '登记测试伙伴', '建世界前交换成员凭证，核对身份指纹。', item('people')) +
             row('world:help', '创世与入会步骤', '用文件交换签名，支持错时回签。', item('scroll')),
         })
       }
@@ -203,7 +209,7 @@ export class Desk {
           back: board,
           body:
             friends.length < 3
-              ? hint('需要先核对三位朋友的公钥，当前已登记 ' + friends.length + ' 人。') +
+              ? hint('需要先核对三位朋友的身份指纹，当前已登记 ' + friends.length + ' 人。') +
                 btn('net:members', '前往登记')
               : '<label class="field">世界名<input id="realm" maxlength="16" value="云海初晴"></label>' +
                 [1, 2, 3]

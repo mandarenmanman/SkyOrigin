@@ -6,9 +6,11 @@ import { nowSeconds } from '../relay/entry.ts'
 import { callSeconds, type Scope } from './mode.ts'
 import { routeFor, reunionRoute, type Beacon, type Packet, type Route } from './wire.ts'
 import { publicURLs, localURL } from './transport.ts'
+import { pathFor, type Passage } from './passage.ts'
 import { Room } from './room.ts'
 
 type ReturnPlan = {
+  secret: Uint8Array
   link: Direct
   peer: Member
   until: number
@@ -55,6 +57,7 @@ export class Finder {
   }
   private forget() {
     clearTimeout(this.plan?.timer)
+    this.plan?.secret.fill(0)
     this.plan = undefined
   }
   private generation = 0
@@ -108,6 +111,7 @@ export class Finder {
         : [await routeFor(this.h.me, scope, undefined, code, options.creator)]
     if (gen !== this.generation || this.busy || this.room || this.current) return
     this.forget()
+    this.h.introductions?.clear()
     this.open(
       routes,
       urls,
@@ -117,6 +121,33 @@ export class Finder {
       scope !== 'local' && !!options.reconnect,
     )
   }
+  // Listening in discovery does not reserve a call. Never displace a live
+  // negotiation, a private pairing code, another introduction or a redial.
+  get canIntroduce() {
+    return (
+      !this.busy && !this.current && !this.redialing && !this.room?.passage && this.room?.scope !== 'invite'
+    )
+  }
+  async through(path: Passage, stun: boolean, turn?: TurnAccess) {
+    const can = () =>
+      this.canIntroduce &&
+      path.via.link.active &&
+      path.via.link.features.includes('passage/1') &&
+      this.h.compatible(path.remote) &&
+      !this.h.peers.has(path.remote.islandId) &&
+      (!path.initial ||
+        (this.h.introductions.invite === path && this.h.mode === 'open' && this.h.logbook.introduced))
+    if (!can()) throw Error('牵线已失效或另有联系进行中，请先核对云港申请。')
+    checkExpiry(turn)
+    const gen = ++this.generation
+    const route = await pathFor(this.h.me, path.via.other, path.remote)
+    if (gen !== this.generation || !can()) throw Error('这次牵线已结束。')
+    // Only a confirmed request switches rooms. Established links belong to
+    // Harbor and remain open, including the one carrying the introduction.
+    this.stop()
+    this.h.introductions.clear()
+    this.open([route], [], '', stun, turn, false, nowSeconds() + 120, path)
+  }
   private open(
     routes: Route[],
     urls: string[],
@@ -125,6 +156,7 @@ export class Finder {
     turn?: TurnAccess,
     reconnect = false,
     until?: number,
+    passage?: Passage,
   ) {
     this.seen.clear()
     this.info = this.redialing ? '网络中断，正在重新联系原来的朋友…' : ''
@@ -137,7 +169,11 @@ export class Finder {
       {
         change: () => {
           if (room !== this.room) return
-          if (room.nodes.every((n) => n.failed) && this.current?.phase !== 'connecting') {
+          if (passage && !passage.initial && !this.current && !this.busy && room.peers.size && !this.info) {
+            const peer = [...room.peers.values()][0]
+            if (peer && this.h.compatible(peer) && !this.h.peers.has(peer.islandId)) this.request(peer.pub)
+          }
+          if (!passage && room.nodes.every((n) => n.failed) && this.current?.phase !== 'connecting') {
             if (this.redialing) return this.stopRedial('重连节点不可用，请重新寻找。')
             if (this.current) return this.cancel('发现服务已断开，请重新寻找。')
           }
@@ -162,6 +198,7 @@ export class Finder {
       turn,
       reconnect,
       until,
+      passage,
     )
     this.room = room
     room.open()
@@ -186,8 +223,12 @@ export class Finder {
   }
   private async returnTo(p: ReturnPlan) {
     // Allow Harbor to remove the old peer and all visit permissions first.
-    const route = await reunionRoute(this.h.me, p.peer, p.link.binding)
-    if (this.plan !== p) return
+    const route = await reunionRoute(this.h.me, p.peer, p.link.binding, p.secret)
+    p.secret.fill(0)
+    if (this.plan !== p) {
+      route.secret.fill(0)
+      return
+    }
     if (
       this.busy ||
       this.current ||
@@ -195,17 +236,27 @@ export class Finder {
       !this.h.compatible(p.peer) ||
       this.h.peers.has(p.peer.islandId) ||
       nowSeconds() >= p.until
-    )
+    ) {
+      route.secret.fill(0)
       return this.stopRedial('无法继续重连，请重新寻找。')
-    checkExpiry(p.turn)
-    this.open([route], p.urls, '', p.stun, p.turn, true, Math.min(p.until, nowSeconds() + 75))
+    }
+    try {
+      checkExpiry(p.turn)
+      this.open([route], p.urls, '', p.stun, p.turn, true, Math.min(p.until, nowSeconds() + 75))
+    } catch (error) {
+      route.secret.fill(0)
+      throw error
+    }
   }
   private arm(d: Direct, c: Call, room: Room) {
     const until = Math.min(this.plan?.until ?? room.until, c.turn?.expires ?? Infinity)
     const urls = room.nodes.map((n) => n.url)
     this.stop()
     if (!d.other || until <= nowSeconds()) return
+    const secret = d.takeReunionKey()
+    if (!secret) return
     const plan: ReturnPlan = {
+      secret,
       link: d,
       peer: d.other,
       urls,
@@ -266,6 +317,7 @@ export class Finder {
     if (notify) this.send(c, 'cancel')
     if (c.direct && this.h.pending === c.direct) c.direct.close(message)
     if (this.redialing && !c.direct?.active) this.stop()
+    if (this.room?.passage && !c.direct?.active) this.stop()
     this.note(message)
   }
   cancel(reason = '已取消本次连接') {
@@ -310,7 +362,7 @@ export class Finder {
     )
     if (!reason && this.room) {
       if (this.room.reconnect && d.features.includes('resume/1')) this.arm(d, c, this.room)
-      else if (this.room.scope === 'invite' || this.redialing) this.stop()
+      else if (this.room.passage || this.room.scope === 'invite' || this.redialing) this.stop()
       this.update()
     }
   }
@@ -395,7 +447,7 @@ export class Finder {
       if (p?.dialing && (this.h.me.key < peer.key || msg.data !== (p.turn?.mode ?? (p.stun ? 'stun' : ''))))
         return
       this.install(peer, call, deadline, 'incoming', this.room.stun && msg.data === 'stun', turn)
-      if (p?.dialing) return this.decide(true, call)
+      if (p?.dialing || this.room.passage?.initial?.pubkey === peer.pub) return this.decide(true, call)
       this.note(
         this.h.name(peer.islandId) +
           (turn ? ' 申请连接并使用 TURN，请到云港确认。' : ' 申请直连，请到云港确认。'),

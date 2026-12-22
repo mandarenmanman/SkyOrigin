@@ -157,7 +157,7 @@
         <label>也可直接粘贴<textarea id="signal" maxlength="48000" rows="3"></textarea></label>
         <button id="inspect" disabled>核对提议</button>
         <div id="confirm" hidden>
-          <p>请与朋友核对下方公钥</p>
+          <p>请与朋友核对下方身份指纹</p>
           <code id="remoteKey"></code>
           <p></p>
           <button id="accept">已确认，生成应答</button>
@@ -214,12 +214,18 @@
     </div>
   </main>
   <script type="module">
-    // This small responding client has no dependencies on the game or its assets.
-    // The host's pre-arranged membership is confirmed over a trusted file exchange.
+    // This offline reader advertises only features it implements.
+    import {
+      createIdentity,
+      sign as signRecord,
+      verify as verifyRecord,
+      protocol,
+      worldId,
+    } from '../src/net/protocol.ts'
+    import { Direct, readSignal } from '../src/net/direct.ts'
+    import { Metrics } from '../src/net/metrics.ts'
     const $ = (id) => document.getElementById(id)
     const status = (t) => ($('connection').textContent = t)
-    const protocol = 'SkyOrigin/0.1',
-      worldId = 'sky-lake-01'
     const islandId = crypto.randomUUID(),
       features = ['library', 'visit/1', 'postcard/1']
     const base = (type) => ({ protocol, worldId, type })
@@ -237,21 +243,13 @@
       return Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), (v) => v.charCodeAt(0))
     }
     const digest = async (bytes) => encode(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))
-    const sign = async (fields) =>
-      encode(
-        new Uint8Array(await crypto.subtle.sign('Ed25519', keys.privateKey, utf(JSON.stringify(fields)))),
-      )
-    const verify = async (fields, sig, pub = remote) =>
-      crypto.subtle.verify('Ed25519', pub, decode(sig), utf(JSON.stringify(fields)))
+    const sign = (fields) => signRecord(keys, fields)
+    const verify = (fields, sig) => verifyRecord(offer.key, fields, sig)
     const stamp = (type, ...args) => [protocol, worldId, type, ...args]
-    const nonce = encode(crypto.getRandomValues(new Uint8Array(16)))
     let keys,
       key,
-      remote,
       offer,
-      pc,
-      ch,
-      hello,
+      link,
       authenticated = false,
       hosting = false,
       visiting = false
@@ -265,29 +263,21 @@
       previous = '',
       buf = null,
       offset = 0,
-      timeout,
-      queue = Promise.resolve(),
       bookQueue = Promise.resolve()
     function requireOk(ok) {
       if (!ok) throw new Error('消息未通过核对，已停止连接。')
     }
     function send(m) {
-      requireOk(ch?.readyState === 'open')
-      ch.send(JSON.stringify(m))
+      requireOk(link?.send(m))
     }
     function stop(reason) {
-      clearTimeout(timeout)
       authenticated = hosting = visiting = false
       buf = transfer = null
       $('live').hidden = true
       $('signal').value = $('answer').value = ''
       $('books').replaceChildren()
       $('cover').removeAttribute('src')
-      if (pc) {
-        pc.onconnectionstatechange = null
-        if (ch) ch.onclose = null
-        pc.close()
-      }
+      if (link && !link.closed) link.close(reason)
       status(reason + ' 如需重新连接，请刷新页面。')
     }
     function handle(id, action) {
@@ -299,13 +289,26 @@
         }
       }
     }
+    // The independent reader receives no game settings. Review each picture
+    // and collapse risky text here as well, after checking the original signature.
+    const risky = (text) =>
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]|(?:https?|ftp|file|javascript|data):|www\.|\.(?:com|cn|org|net|io|xyz)\b|博彩|色情|刷单|裸聊|赌博|转账|验证码|加微|去死|傻逼/iu.test(
+        String(text).normalize('NFKC').replace(/\s/gu, ''),
+      )
+    const nameOf = (text) => (risky(text) ? '已隐藏名称' : text)
+    function paragraph(body, parent) {
+      if (!risky(body)) return render('p', body, parent)
+      const d = render('details', '', parent)
+      render('summary', '敏感内容或外部地址 · 点此展开纯文字', d)
+      render('p', String(body).replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/gu, ''), d)
+    }
     function render(tag, text, parent) {
       const n = document.createElement(tag)
       n.textContent = text
       parent.append(n)
       return n
     }
-    const savedKey = 'skyorigin.reader.saved'
+    const savedKey = 'skyorigin.reader.saved.pq1'
     const saved = JSON.parse(localStorage.getItem(savedKey) || '[]')
     function bookshelf() {
       const node = $('shelf')
@@ -313,9 +316,9 @@
       if (!saved.length) render('small', '还未收藏。读书无需付费，也不会产生任何承诺。', node)
       for (const entry of saved) {
         const d = render('details', '', node)
-        render('summary', entry.title + ' · ' + entry.name, d)
+        render('summary', nameOf(entry.title) + ' · ' + nameOf(entry.name), d)
         render('small', '上次同步 ' + new Date(entry.at).toLocaleString(), d)
-        render('p', entry.body, d)
+        paragraph(entry.body, d)
         render('button', '移除收藏', d).onclick = () => {
           saved.splice(saved.indexOf(entry), 1)
           persist()
@@ -329,27 +332,8 @@
     bookshelf()
     async function inspect() {
       $('confirm').hidden = true
-      const m = JSON.parse($('signal').value)
-      requireOk(
-        m.protocol === protocol &&
-          m.worldId === worldId &&
-          m.type === 'offer' &&
-          m.to === '' &&
-          m.sdp.length <= 48000 &&
-          /^a=candidate:/m.test(m.sdp) &&
-          !/^a=candidate:.* typ (?!host\b)/m.test(m.sdp) &&
-          /^m=application /m.test(m.sdp) &&
-          !/^m=(?!application )/m.test(m.sdp) &&
-          m.key !== key &&
-          m.services.includes('visit/1') &&
-          m.services.includes('library') &&
-          decode(m.ticket).length === 16,
-      )
-      const pub = await crypto.subtle.importKey('raw', decode(m.key), 'Ed25519', false, ['verify'])
-      requireOk(
-        await verify(stamp('offer', m.key, m.islandId, m.ticket, '', m.services, m.sdp), m.signature, pub),
-      )
-      remote = pub
+      const m = await readSignal($('signal').value, keys)
+      requireOk(m.type === 'offer' && m.services.includes('visit/1') && m.services.includes('library'))
       offer = m
       $('remoteKey').textContent = m.key
       $('confirm').hidden = false
@@ -366,48 +350,20 @@
     handle('accept', async () => {
       $('accept').disabled = $('inspect').disabled = true
       status('正在收集直连地址…')
-      pc = new RTCPeerConnection({ iceServers: [] })
-      timeout = setTimeout(() => stop('未能直连。'), 180000)
-      pc.onconnectionstatechange = () => {
-        if (['failed', 'disconnected'].includes(pc.connectionState)) stop('未能直连。')
-      }
-      pc.ondatachannel = (e) => {
-        if (
-          ch ||
-          e.channel.label !== 'sky' ||
-          !e.channel.ordered ||
-          e.channel.maxRetransmits !== null ||
-          e.channel.maxPacketLifeTime !== null
-        )
-          return stop('通道不兼容。')
-        ch = e.channel
-        ch.onclose = () => stop('已断开。')
-        ch.onopen = () => send({ ...base('hello'), key, nonce })
-        ch.onmessage = (e) => {
-          if (typeof e.data !== 'string' || e.data.length > 65536) return stop('消息过长。')
-          queue = queue.then(() => receive(JSON.parse(e.data))).catch(() => stop('消息未通过核对。'))
-        }
-      }
-      await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp })
-      await pc.setLocalDescription(await pc.createAnswer())
-      if (pc.iceGatheringState !== 'complete')
-        await new Promise((resolve) => {
-          pc.onicegatheringstatechange = () => {
-            if (pc.iceGatheringState === 'complete') resolve()
-          }
-        })
-      const sdp = pc.localDescription.sdp
-      const signature = await sign(stamp('answer', key, islandId, offer.ticket, offer.key, features, sdp))
-      $('answer').value = JSON.stringify({
-        ...base('answer'),
-        key,
-        islandId,
-        ticket: offer.ticket,
-        to: offer.key,
-        services: features,
-        sdp,
-        signature,
+      link = new Direct(keys, {
+        trace: new Metrics().begin('file'),
+        advertised: features,
+        authenticated: () => {
+          authenticated = true
+          $('pair').hidden = true
+          $('live').hidden = false
+          $('photos').hidden = !offer.services.includes('postcard/1')
+          status('混合加密与双签名已核验。可以申请读书。')
+        },
+        receive: (_, m) => receive(m),
+        closed: (_, reason) => stop(reason),
       })
+      $('answer').value = await link.connect(offer)
       $('out').hidden = false
       $('confirm').hidden = true
       status('请交回应答。')
@@ -420,36 +376,14 @@
     handle('bye', () => stop('已断开。'))
     async function receive(m) {
       requireOk(m.protocol === protocol && m.worldId === worldId)
-      if (!hello) {
-        requireOk(
-          m.type === 'hello' && m.key === offer.key && decode(m.nonce).length === 16 && m.nonce !== nonce,
-        )
-        hello = m
-        const signature = await sign(stamp('proof', key, m.key, nonce, m.nonce, islandId))
-        send({ ...base('proof'), member: islandId, signature })
-        return
-      }
-      if (!authenticated) {
-        requireOk(
-          m.type === 'proof' &&
-            m.member === offer.islandId &&
-            (await verify(stamp('proof', offer.key, key, hello.nonce, nonce, m.member), m.signature)),
-        )
-        clearTimeout(timeout)
-        authenticated = true
-        $('pair').hidden = true
-        $('live').hidden = false
-        $('photos').hidden = !offer.services.includes('postcard/1')
-        status('直连已核验。可以申请读书。')
-        return
-      }
+      requireOk(authenticated)
       if (
         m.type === 'card' &&
         m.owner === offer.key &&
         m.islandId === offer.islandId &&
         (await verify(stamp('card', m.islandId, m.owner, m.name, m.rev, m.services), m.signature))
       ) {
-        $('friend').textContent = m.name
+        $('friend').textContent = nameOf(m.name)
       }
       if (m.type === 'postcard/1' && offer.services.includes('postcard/1')) return photos(m)
       if (m.type !== 'visit/1') return
@@ -541,12 +475,12 @@
       status('已获准阅读 · ' + name + ' 第 ' + seq + ' 版')
       for (const [loft, title] of lofts) {
         const section = render('section', '', $('books'))
-        render('h2', title, section)
+        render('h2', nameOf(title), section)
         const list = books.filter((b) => b[1] === loft)
         if (!list.length) render('small', '这里还没有公开的书页。', section)
         for (const [id, , title, body] of list) {
-          render('h3', title, section)
-          render('p', body, section)
+          render('h3', nameOf(title), section)
+          paragraph(body, section)
           const add = render('button', '收藏这页', section)
           add.disabled = saved.some((b) => b.id === id && b.owner === ed.owner)
           add.onclick = () => {
@@ -723,6 +657,10 @@
                 Number.isSafeInteger(i[1]) &&
                 i[1] > 0 &&
                 i[1] <= 4194304 &&
+                typeof i[2] === 'string' &&
+                i[2].length <= 30 &&
+                typeof i[3] === 'string' &&
+                i[3].length <= 160 &&
                 decode(i[0]).length === 32,
             ),
         )
@@ -739,7 +677,7 @@
         items.forEach((item, i) => {
           render('button', '第 ' + (i + 1) + ' 张', $('choices')).onclick = () => get(item)
         })
-        get(items.find((i) => i[0] === cover) ?? items[0])
+        $('caption').textContent = '图片待审核。点选一张后才下载并显示，画面内容未知。'
       }
       if (m.op === 'chunk' && transfer) {
         const { item, bytes, offset } = transfer
@@ -771,13 +709,14 @@
         } finally {
           URL.revokeObjectURL(url)
         }
-        $('caption').textContent = [item[2], item[3]].filter(Boolean).join(' · ')
+        $('caption').replaceChildren()
+        paragraph([item[2], item[3]].filter(Boolean).join(' · '), $('caption'))
         transfer = null
       }
     }
     try {
-      keys = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify'])
-      key = encode(new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey)))
+      keys = await createIdentity(islandId)
+      key = keys.key
       $('publicKey').textContent = key
       $('inspect').disabled = false
       status('等待可信朋友的提议 · ' + worldId)

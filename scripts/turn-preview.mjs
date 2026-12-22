@@ -7,7 +7,7 @@ import { startTurn } from './turn-process.mjs'
 
 // A separate loopback origin keeps test identities out of normal preview saves.
 // No credential file is ever served. The helper is started only on explicit click.
-export async function launchPreview(port = 4174) {
+export async function launchPreview(port = 4174, playerBytes) {
   let helper
   let closing = false
   async function service() {
@@ -55,7 +55,9 @@ export async function launchPreview(port = 4174) {
       return
     }
     if (req.url !== '/?turn=1') return fail(404)
-    void readFile(new URL('../dist/index.html', import.meta.url))
+    void (
+      playerBytes ? Promise.resolve(playerBytes) : readFile(new URL('../dist/index.html', import.meta.url))
+    )
       .then((data) => {
         res.setHeader('Content-Type', 'text/html; charset=utf-8')
         res.end(data)

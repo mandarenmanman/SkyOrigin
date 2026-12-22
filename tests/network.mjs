@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { player, pair, finish } from './peers.mjs'
+import { player, pair, finish, reviewImage } from './peers.mjs'
 
 // Compare the painted roof and lantern in the actual canvas at one common
 // viewport. Keep the island in local coordinates when the mobile view resizes.
@@ -122,6 +122,10 @@ try {
   console.log('Authenticated in two independent browser processes. Discovery sent only hello/proof/card.')
   await b.click('net:peer:' + a.id)
   await b.click('net:list:' + a.id)
+  await b.$('.guard-photo').waitFor()
+  assert.equal((await a.lines()).filter((m) => m.type === 'postcard/1' && m.op === 'chunk').length, 0)
+  await b.capture('image-review')
+  await reviewImage(b, true)
   await b.$('.fullphoto').waitFor()
   await b.capture('postcard')
   const first = (await a.lines()).filter((l) => l.type === 'postcard/1')
@@ -129,8 +133,47 @@ try {
   assert.equal(first.filter((l) => l.op === 'chunk' && l.offset === 0).length, 1)
   assert.match(await b.text(), /第一张封面/)
   await b.page.getByText('第 1 张', { exact: true }).click()
+  await reviewImage(b, true)
   await b.$('.fullphoto').waitFor()
   assert.match(await b.text(), /桥上风景/)
+  const settings = async (level) => {
+    await b.close()
+    await b.click('journal')
+    await b.click('dock')
+    await b.click('port:safety')
+    await b.$('#guard').selectOption(level)
+    await b.click('port:policy')
+    await b.click('net:chart')
+    await b.click('net:peer:' + a.id)
+    await b.click('net:list:' + a.id)
+    await b.page.waitForFunction(
+      () =>
+        !document.querySelector('.pane').innerText.includes('正在取图') &&
+        document.querySelector('.page-title')?.innerText.includes('第一张封面'),
+    )
+  }
+  await settings('strict')
+  await reviewImage(b)
+  assert.equal(await b.$('[data-do$=":keep"]').count(), 0)
+  await b.page.getByText('第 1 张', { exact: true }).click()
+  await b.$('.guard-photo').waitFor()
+  await b.page.getByText('第 2 张', { exact: true }).click()
+  await b.$('.guard-photo').waitFor()
+  assert.match(await b.text(), /第一张封面/)
+  await b.$('[data-do^="net:review:"][data-do$=":hide"]').click()
+  await b.page.getByText(/已隐藏此图/).waitFor()
+  await settings('standard')
+  await b.page.getByText(/已隐藏此图/).waitFor()
+  assert.equal(await b.$('.fullphoto').count(), 0)
+  const beforeReset = (await b.lines()).filter((m) => m.op === 'get').length
+  await b.$('[data-do^="net:review:"][data-do$=":reset"]').click()
+  await reviewImage(b, true)
+  assert.equal(
+    (await b.lines()).filter((m) => m.op === 'get').length,
+    beforeReset + 1,
+    'hidden cache was evicted',
+  )
+  console.log('Strict one-image permission, hide across policy changes and verified cache eviction OK.')
   await a.close()
   await a.click('profile')
   await a.click('album')
@@ -221,7 +264,7 @@ try {
   await a.$('#public').uncheck()
   await a.click('saveNote:' + publicId)
   await b.page.waitForFunction(
-    () => JSON.parse(localStorage.getItem('skyorigin.home.v1')).notes[0].source.withdrawn,
+    () => JSON.parse(localStorage.getItem('skyorigin.home.pq1')).notes[0].source.withdrawn,
   )
   assert.equal((await b.saved()).notes[0].text, '')
   await b.click('net:books:' + a.id)

@@ -3,7 +3,8 @@ import { once } from 'node:events'
 import { WebSocket } from 'ws'
 import { fixture } from './relay-fixture.mjs'
 import { worldId, nonce, sign, createIdentity } from '../src/net/protocol.ts'
-import { knock, checkHello, loginFields, reply } from '../src/relay/wire.ts'
+import { Handshake } from '../src/net/secure.ts'
+import { knock, greeting, checkHello, loginFields, reply } from '../src/relay/wire.ts'
 import { issueEntry } from '../src/relay/entry.ts'
 
 const f = await fixture()
@@ -16,10 +17,17 @@ const open = async (node, who, world = worldId, expected = 'ready', old) => {
   const ws = new WebSocket(node.url, { ca: f.cert, handshakeTimeout: 4000 })
   peers.add(ws)
   ws.on('close', () => peers.delete(ws))
-  const send = (data) => ws.send(JSON.stringify(data))
+  const secure = new Handshake()
+  ws.on('close', () => secure.close())
+  const send = (data) => {
+    const raw = JSON.stringify(data)
+    if (!secure.stream) return ws.send(raw)
+    for (const frame of secure.stream.encode(raw)) ws.send(frame)
+  }
   async function read() {
-    const [raw] = await once(ws, 'message', { signal: AbortSignal.timeout(4000) })
-    return JSON.parse(String(raw))
+    const [raw, binary] = await once(ws, 'message', { signal: AbortSignal.timeout(4000) })
+    assert.equal(binary, Boolean(secure.stream))
+    return JSON.parse(binary ? secure.stream.decode(raw) : String(raw))
   }
   async function exchange(data) {
     const incoming = read()
@@ -33,12 +41,15 @@ const open = async (node, who, world = worldId, expected = 'ready', old) => {
   assert.ok(!(await checkHello(h, who.key, client)))
   assert.ok(!(await checkHello(h, node.id, nonce())))
   assert.ok(!(await checkHello({ ...h, capacity: h.capacity + 1 }, node.id, client)))
+  assert.ok(!(await checkHello({ ...h, exchange: h.exchange.slice(1) }, node.id, client)))
+  const cipher = secure.respond(h.exchange, greeting(h))
+  ws.send(JSON.stringify({ op: 'establish', cipher }))
   const auth = old ?? {
     op: 'login',
     world,
     key: who.key,
     islandId: who.islandId,
-    signature: await sign(who, loginFields(node.id, client, h.salt, world, who)),
+    signature: await sign(who, loginFields(node.id, client, h.salt, world, who, h.exchange, cipher)),
   }
   const r = await exchange(auth)
   assert.deepEqual(r, expected === 'ready' ? { op: 'ready' } : { op: 'error', why: expected })

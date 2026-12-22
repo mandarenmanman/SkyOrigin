@@ -1,3 +1,4 @@
+import { signatureOK } from '../net/identity.ts'
 import { log, type Island } from '../state.ts'
 import {
   exact,
@@ -77,7 +78,7 @@ function ensure(test: unknown): asserts test {
 }
 function cursor(s: Island) {
   const d = s.duty ?? { seq: 0, head: '' }
-  ensure(Number.isSafeInteger(d.seq) && d.seq >= 0 && (d.seq ? sized(d.head, 64) : d.head === ''))
+  ensure(Number.isSafeInteger(d.seq) && d.seq >= 0 && (d.seq ? signatureOK(d.head) : d.head === ''))
   return d
 }
 export async function arrange(s: Island, me: Identity, plan: Schedule, at = Date.now()): Promise<Order> {
@@ -109,7 +110,7 @@ async function verifyOrder(o: Order, me: Member) {
       o.owner === me.key &&
       o.island === me.islandId &&
       positive(o.seq) &&
-      (o.seq === 1 ? o.previous === '' : sized(o.previous, 64)) &&
+      (o.seq === 1 ? o.previous === '' : signatureOK(o.previous)) &&
       sized(o.id, 16) &&
       positive(o.at) &&
       validPlan(o.plan) &&

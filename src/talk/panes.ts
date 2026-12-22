@@ -1,3 +1,4 @@
+import { title as safeTitle, prose } from '../port/reading'
 import type { Harbor } from '../net/harbor'
 import { button as btn, esc, item, group, hint, row } from '../ui'
 import type { Pane } from '../panels'
@@ -24,7 +25,7 @@ function homePane(h: Harbor): Pane {
             '</b><p>' +
             (m.type === 'chat/1'
               ? '想和你私聊。'
-              : '邀请你加入「' + esc(String(m.body)) + '」。接受后群友将看到你的公钥。') +
+              : '邀请你加入「' + safeTitle(String(m.body)) + '」。接受后群友将看到你的身份指纹。') +
             '</p>' +
             group(btn('talk:decline:' + id, '婉拒', 'alt'), btn('talk:accept:' + id, '接受')) +
             '</div>',
@@ -55,7 +56,7 @@ function homePane(h: Harbor): Pane {
         .map((g) =>
           row(
             'talk:room:' + g.state.room,
-            esc(g.state.body[0]),
+            safeTitle(g.state.body[0]),
             g.conflict
               ? '名单冲突，暂时停用'
               : (c.unread.has(g.state.room) ? '有新消息 · ' : '') + c.neighbors(g).length + ' 位群友已直连',
@@ -77,9 +78,9 @@ function lines(h: Harbor, items: Letter[]) {
           (m.from === h.me.key ? ' own' : '') +
           '"><small>' +
           name(h, m.from) +
-          '</small><p>' +
-          esc(typeof m.body === 'string' ? m.body : String(m.body[1])) +
-          '</p></div>',
+          '</small><div class="prose">' +
+          prose(typeof m.body === 'string' ? m.body : String(m.body[1]), m.from) +
+          '</div></div>',
       )
       .join('') || hint('可以聊聊今天的收成。')) +
     '</div>'
@@ -98,7 +99,7 @@ function groupPane(h: Harbor, g: Circle): Pane {
   const ready = c.neighbors(g)
   c.unread.delete(room)
   return {
-    title: esc(g.state.body[0]),
+    title: safeTitle(g.state.body[0]),
     back: home,
     body:
       hint(
@@ -124,7 +125,7 @@ function manage(h: Harbor, g: Circle): Pane {
     title: '群聊设置',
     back: 'talk:room:' + room,
     body:
-      (host ? row('talk:rename:' + room, '修改群名', esc(g.state.body[0]), item('scroll')) : '') +
+      (host ? row('talk:rename:' + room, '修改群名', safeTitle(g.state.body[0]), item('scroll')) : '') +
       '<h3 class="subtitle">当前成员</h3>' +
       g.state.body[1]
         .filter(([k]) => member(g, k))

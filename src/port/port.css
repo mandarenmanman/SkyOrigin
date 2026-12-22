@@ -1,0 +1,978 @@
+/* Harbor logbook, cargo slips and the fold-out chart use the island's ink and painted boards. */
+#dialog[data-view='dock'] .pane,
+#dialog[data-view='trade'] .pane,
+#dialog[data-view='port'] .pane {
+  padding-top: 14px;
+}
+.port-line,
+.island-calling,
+.yard-step {
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+  padding: 0.45em 0.85em;
+  background: linear-gradient(105deg, #fcdda583, #fff8df77, #f3d59d63);
+  border-block: 1px solid #c7985794;
+}
+.port-line {
+  margin: 0 0 1em;
+  position: relative;
+  isolation: isolate;
+}
+.port-line::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0.46;
+  background: repeating-linear-gradient(-35deg, #ad702315 0 1px, transparent 1px 6px);
+  mask-image: linear-gradient(90deg, black, transparent 50%, black);
+}
+.port-line img {
+  width: clamp(65px, 22%, 126px);
+  filter: var(--shadow);
+  margin-block: -0.4em;
+}
+.port-line div,
+.yard-step div,
+.island-calling div {
+  flex: 1;
+  min-width: 0;
+}
+.port-line strong,
+.island-calling strong,
+.map-info strong,
+.yard-step b {
+  display: block;
+  font: bold 1.32em/1.35 var(--brush);
+}
+.port-line small,
+.island-calling small,
+.port-berths small,
+.map-info small,
+.yard-step small,
+.cargo-slip small {
+  display: block;
+  color: #745033;
+  font-size: 0.84em;
+  margin-top: 0.24em;
+}
+.yard-go {
+  flex-direction: column;
+  min-width: 3.5em;
+  font-size: 0.92em;
+  font-weight: bold;
+  color: var(--moss);
+  padding: 0.18em;
+}
+.yard-go .art {
+  width: 2.5em;
+}
+.port-doors {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1em;
+  margin: 6px 0 12px;
+}
+.port-door {
+  flex-direction: column;
+  padding: 0.55em 0.1em 0.65em;
+  position: relative;
+  border: 1px solid #af7c3c;
+  border-radius: 38% 38% 8px 8px / 13% 13% 8px 8px;
+  background:
+    radial-gradient(ellipse at top, #fffcee70 12%, transparent 85%), linear-gradient(#f7deab, #fff3d9);
+  box-shadow:
+    inset 0 0 0 3px #fff2c5,
+    inset 0 0 0 4px #ce9d5b,
+    0 3px 0 #98602e,
+    0 5px 9px -5px #805124;
+}
+.port-door:nth-child(1) {
+  background: linear-gradient(#b7dfd7 0, #fff1cd 75%);
+}
+.port-door:nth-child(2) {
+  background: linear-gradient(#d9e4b1 0, #fff6dc 75%);
+}
+.port-door .art {
+  width: clamp(52px, 8vw, 77px);
+  margin: -0.3em 0 0.15em;
+  filter: var(--shadow);
+}
+.port-door b {
+  font: bold 1.4em/1.2 var(--brush);
+  letter-spacing: 0.04em;
+}
+.port-door small {
+  font-size: 0.8em;
+  margin-top: 0.38em;
+}
+.port-door em,
+.sky-pin em {
+  position: absolute;
+  top: 0.25em;
+  right: 0.25em;
+  border-radius: 50%;
+  background: #b3391b;
+  border: 2px solid #ffeeb2;
+  box-shadow: 0 1px 2px #5e2a18;
+  color: #fffae1;
+  font: 700 0.88em/1.56 var(--print);
+  min-width: 1.85em;
+}
+.port-inbox {
+  margin-bottom: 15px;
+  border-block: 1px solid #b88546;
+  background: #ffdd8c60;
+}
+.port-inbox .row {
+  padding: 6px 9px;
+}
+.port-berths {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6em;
+  padding: 0.78em 0.55em;
+  border-bottom: 1px solid #c79857a8;
+  text-align: start;
+  font-weight: bold;
+}
+.port-berths small {
+  font-weight: normal;
+}
+.moorings {
+  display: flex;
+  gap: clamp(4px, 1vw, 13px);
+  align-items: center;
+}
+.moorings i {
+  display: grid;
+  place-items: center;
+  width: clamp(30px, 4vw, 45px);
+  aspect-ratio: 0.95;
+  color: #916435;
+  font: bold 1.2em var(--brush);
+  border: 1px solid #9f6c37;
+  border-radius: 6px 6px 45% 45%;
+  background: linear-gradient(#e4ba77, #faedc4 74%);
+  box-shadow:
+    inset 0 0 0 2px #fff1c8,
+    0 2px 0 #865b32;
+}
+.moorings .busy,
+.moorings .old {
+  background: #446747;
+  color: #fff3be;
+}
+.moorings .old {
+  background: #76665d;
+}
+.port-menu {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 1.5em;
+}
+.port-menu .row {
+  padding: 10px 2px;
+  gap: 0.7em;
+}
+.port-menu .row > .art {
+  width: 2.35em;
+}
+.port-menu .row:nth-last-child(2) {
+  border-color: transparent;
+}
+.island-calling {
+  margin: 0 0 0.7em;
+}
+.island-calling .art {
+  width: 4.9em;
+}
+.yard-step {
+  margin: 0.7em 0;
+  opacity: 0.86;
+}
+.yard-step.now {
+  background: #d2dfad;
+  outline: 1px solid var(--moss);
+  opacity: 1;
+}
+.yard-step .art {
+  width: 3.1em;
+}
+.trade-stock {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0.45em 0 0.8em;
+}
+.cargo-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: end;
+  gap: 0.7em;
+}
+.cargo-row .field {
+  min-width: 0;
+  margin: 0.52em 0;
+}
+.cargo-row select {
+  max-width: 100%;
+}
+#load-preview {
+  font-weight: 700;
+  color: #674522;
+  margin-block: 0.85em 0;
+  text-align: center;
+}
+.manifest {
+  display: grid;
+  gap: 0.2em;
+  padding-left: 0.9em;
+  border-left: 3px solid #c99854;
+  font-size: 0.94em;
+}
+.cargo-slip {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 0.5em;
+  margin: 0.91em 0;
+  padding: 0.7em;
+  border-block: 2px dashed #c2985f;
+  background: linear-gradient(100deg, #f7deb3a8, #fff6d680, #d7eac580);
+}
+.cargo-slip div {
+  text-align: center;
+}
+.cargo-slip .art {
+  width: 4em;
+  display: block;
+  margin: 0 auto;
+}
+.load-arrow {
+  font-size: 1.55em;
+  color: #825528;
+  text-align: center;
+}
+.load-arrow small {
+  font-size: 0.58em;
+}
+.guard-photo {
+  width: 100%;
+  aspect-ratio: 2/1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: repeating-linear-gradient(-35deg, #f5dfb0, #f5dfb0 5px, #f6e5be 5px, #f6e5be 10px);
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+}
+.guard-photo .art {
+  width: 4em;
+}
+.guard-photo small {
+  max-width: 93%;
+  text-align: center;
+}
+.content-stop {
+  display: block;
+  margin: 0.4em auto;
+  padding: 0.48em 0.66em;
+  border: 1px dashed #b37837;
+  background: #fff3da9e;
+  color: #7d361f;
+  border-radius: 0.25em;
+  white-space: normal;
+  font-size: 0.95em;
+}
+.content-stop summary {
+  cursor: pointer;
+  font-weight: bold;
+  min-height: 2em;
+}
+.content-stop .prose {
+  color: #48291e;
+  margin: 0.5em 0;
+}
+.bubble .prose {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  margin: 0;
+}
+
+/* The panning area is the only surface with native touch scrolling disabled. */
+#dialog[data-view='atlas'] {
+  width: min(1100px, calc(100vw - 36px));
+}
+#dialog[data-view='atlas'] .pane {
+  display: grid;
+  grid-template-rows: auto minmax(155px, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  height: min(810px, calc(100dvh - 126px));
+  padding: 0 14px 14px;
+  animation: none;
+}
+.atlas-top,
+.map-foot,
+.map-layers,
+.map-choices,
+.map-count,
+.sea-key {
+  display: flex;
+  align-items: center;
+}
+.atlas-top,
+.map-foot {
+  justify-content: space-between;
+  gap: 0.6em;
+}
+.atlas-top {
+  margin: 0.25em 0 0.56em;
+}
+.map-layers {
+  gap: 0.4em;
+}
+.map-layers button,
+.map-count {
+  padding: 0.23em 0.9em;
+  min-height: 36px;
+  border-radius: 22px;
+  font-size: 0.95em;
+  color: #6d4328;
+}
+.map-layers button[aria-pressed='true'] {
+  color: #fff9df;
+  background: #315b4c;
+  text-shadow: 0 1px 1px #2c2311;
+  box-shadow:
+    inset 0 0 0 2px #315b4c,
+    inset 0 0 0 3px #d1b371;
+}
+.map-count {
+  font-weight: bold;
+  gap: 0.38em;
+  text-align: right;
+  padding-inline: 0.2em;
+}
+.sea-frame {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  background: #8ec8d7;
+  border-radius: 12px 9px 14px 10px;
+  border: 2px solid #613a24;
+  box-shadow:
+    0 0 0 2px #dfb96e,
+    0 3px 4px #78562b6e;
+}
+.sea-frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  border: 2px solid #f7d98da3;
+  box-shadow:
+    inset 0 0 30px #68503476,
+    inset 0 0 3px 3px #3b422443;
+}
+.sea {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  cursor: grab;
+  touch-action: none;
+  isolation: isolate;
+}
+.sea.dragging {
+  cursor: grabbing;
+}
+.sea:focus-visible {
+  outline: 4px solid #174837;
+  outline-offset: -7px;
+}
+.sea canvas {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.sky-pin,
+.airmail {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+.sky-pin {
+  flex-direction: column;
+  isolation: isolate;
+  gap: 0;
+  min-width: 98px;
+  color: #fff7d8;
+  font-size: 16px;
+  line-height: 1.25;
+  touch-action: none;
+}
+.sky-pin[hidden],
+.airmail[hidden] {
+  display: none;
+}
+.sky-pin[aria-pressed='true'] {
+  z-index: 2;
+}
+.sky-pin .sky-place {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 118px;
+  height: 107px;
+}
+.sky-place::before {
+  content: '';
+  position: absolute;
+  width: 85%;
+  height: 19%;
+  top: 72%;
+  border-radius: 50%;
+  background: #17344863;
+  filter: blur(7px);
+}
+.sky-pin .art {
+  position: relative;
+  width: 111px;
+  filter: drop-shadow(0 4px 4px #0b3f5787);
+}
+.zone-1 .art {
+  filter: hue-rotate(34deg) drop-shadow(0 6px 4px #0b3f5766);
+}
+.zone-2 .art {
+  filter: hue-rotate(-38deg) drop-shadow(0 6px 4px #0b3f5766);
+}
+.zone-3 .art {
+  filter: hue-rotate(68deg) drop-shadow(0 6px 4px #0b3f5766);
+}
+.zone-4 .art {
+  filter: sepia(0.4) saturate(1.3) drop-shadow(0 6px 4px #0b3f5766);
+}
+.zone-5 .art {
+  filter: hue-rotate(-65deg) drop-shadow(0 6px 4px #0b3f5766);
+}
+.sky-home .art {
+  width: 142px;
+  top: -13px;
+}
+.sky-unknown .art {
+  filter: grayscale(0.8) blur(4px);
+  opacity: 0.65;
+}
+.sky-place strong {
+  position: absolute;
+  font: 700 64px var(--brush);
+  text-shadow:
+    0 0 6px #314752,
+    0 2px 2px #281601;
+}
+.sky-title,
+.sky-state {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #fff1c4;
+  background: #274352;
+  border-radius: 16px;
+  border: 2px solid #eed28e;
+  box-shadow: 0 2px 4px #37220faa;
+}
+.sky-title {
+  padding: 0.15em 0.7em;
+  max-width: 152px;
+  margin-top: -12px;
+  font: bold 21px/1.18 var(--brush);
+}
+.sky-state {
+  margin-top: -1px;
+  padding: 0 0.8em 0.06em;
+  font-size: 0.9em;
+  background: #fff0cc;
+  color: #684528;
+  border: 1px solid #93663c;
+}
+.sky-home .sky-title,
+.sky-copy .sky-title,
+.sky-open .sky-title {
+  background: #2f5944;
+}
+.sky-online .sky-title {
+  background: #155865;
+}
+.sky-pin[aria-pressed='true'] .sky-title {
+  border-color: #fff8d4;
+  box-shadow:
+    0 0 0 3px #be772a,
+    0 0 20px #ffffd1;
+}
+.sky-pin em {
+  font-size: 1em;
+}
+.sky-pin.distant .sky-state {
+  display: none;
+}
+.sky-pin.distant .sky-title {
+  font: 700 20px/1.2 var(--brush);
+  max-width: 122px;
+  padding-inline: 0.5em;
+}
+.sky-pin.distant .sky-place {
+  width: 96px;
+  height: 84px;
+}
+.sky-pin.distant .sky-place .art {
+  width: 87px;
+  top: 0;
+}
+.sky-pin.fringe .sky-state,
+.sky-pin.fringe .sky-title {
+  display: none;
+}
+.sky-pin.fringe {
+  min-width: 44px;
+}
+.sky-pin.fringe .sky-place {
+  width: 58px;
+  height: 58px;
+}
+.sky-pin.fringe .sky-place .art {
+  width: 52px;
+}
+.airmail {
+  width: clamp(68px, 10vw, 109px);
+  pointer-events: none;
+  z-index: 4;
+  filter: drop-shadow(0 4px 3px #4d331a72);
+}
+.windrose,
+.sea-scale {
+  position: absolute;
+  pointer-events: none;
+  font-size: 13px;
+}
+.windrose {
+  left: 15px;
+  top: 8px;
+  color: #344f4d;
+  font: bold 1em var(--brush);
+  text-shadow: 0 0 3px #fffce1;
+  text-align: center;
+}
+.windrose i {
+  display: block;
+  width: 46px;
+  height: 46px;
+  margin-top: 18px;
+  margin-bottom: -63px;
+  rotate: 0deg;
+  background: repeating-conic-gradient(from 0deg, #264d51 0deg 45deg, #fff2bd 45deg 90deg);
+  clip-path: polygon(50% 0, 60% 39%, 100% 50%, 60% 61%, 50% 100%, 40% 61%, 0 50%, 40% 39%);
+}
+.sea-key,
+.sea-scale {
+  bottom: 11px;
+  background: #143d49df;
+  color: #fff2d3;
+  padding: 4px 11px;
+  border-radius: 18px;
+  letter-spacing: 0.04em;
+}
+.sea-key {
+  gap: 7px;
+  font-size: 0.82em;
+  padding-block: 2px;
+  pointer-events: none;
+}
+.sea-key i {
+  display: inline-block;
+  width: 20px;
+  border-bottom: 3px dashed #a1eccc;
+}
+.sea-key i:nth-child(2) {
+  border-color: #ffbc63;
+}
+.sea-key i:nth-child(3) {
+  border-bottom: 3px dotted #dce3ff;
+}
+.sea-scale {
+  right: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sky-tools {
+  display: flex;
+  justify-content: center;
+  gap: 7px;
+}
+.sky-tools button {
+  width: 44px;
+  height: 44px;
+  background: radial-gradient(at 40% 20%, #fff8dd, #f2d19a);
+  box-shadow:
+    inset 0 0 0 2px #ffe5aa,
+    0 2px 5px #3d281f73;
+  border: 2px solid #764324;
+  border-radius: 50%;
+}
+.sky-tools .art {
+  width: 39px;
+}
+.sky-tools .glyph {
+  width: 24px;
+  color: #603617;
+}
+.map-foot {
+  padding: 0.86em 0.3em 0;
+}
+.map-info {
+  min-width: 0;
+}
+.map-info small {
+  display: block;
+}
+.map-foot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+.map-choices {
+  justify-content: flex-end;
+}
+.map-info strong {
+  display: block;
+  font-size: 1.38em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-choices {
+  gap: 0.6em;
+  flex: none;
+}
+.map-choices button {
+  min-width: 8em;
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.still) .port-line img {
+    animation: moor 2.1s ease-in-out 2;
+  }
+  @keyframes moor {
+    0%,
+    100% {
+      transform: none;
+    }
+    50% {
+      transform: translateY(-5px) rotate(-3deg);
+    }
+  }
+  body:not(.still) .port-door:hover .art {
+    transform: translateY(-2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #dialog[data-view]:is([data-view='port'], [data-view='atlas'], [data-view='dock'], [data-view='trade'])
+    .pane {
+    animation: none;
+  }
+}
+@media (max-width: 670px) {
+  #dialog[data-view='dock'] .pane,
+  #dialog[data-view='trade'] .pane,
+  #dialog[data-view='port'] .pane {
+    padding: 10px 13px 16px;
+  }
+  #dialog[data-view='dock'] .pane {
+    font-size: 14px;
+  }
+  .port-line {
+    padding: 0.5em 0.3em;
+    gap: 0.5em;
+  }
+  .port-line strong,
+  .yard-step b {
+    font-size: 1.15em;
+  }
+  .port-line small {
+    font-size: 0.8em;
+  }
+  .port-doors {
+    gap: 0.45em;
+  }
+  .port-door b {
+    font-size: 1.21em;
+    letter-spacing: 0;
+  }
+  .port-door small {
+    font-size: 0.78em;
+  }
+  .port-berths {
+    padding: 0.74em 0.1em;
+    gap: 0.3em;
+  }
+  .port-berths small {
+    font-size: 0.75em;
+  }
+  .moorings {
+    gap: 3px;
+  }
+  .moorings i {
+    width: clamp(22px, 7.45vw, 32px);
+    font-size: 1.1em;
+  }
+  .port-menu {
+    column-gap: 0.65em;
+  }
+  .port-menu .row {
+    gap: 0.3em;
+    padding: 0.72em 0.1em;
+  }
+  .port-menu .row > .art {
+    width: 2.14em;
+  }
+  .port-menu .row .glyph {
+    display: none;
+  }
+  .port-menu .row b {
+    font-size: 0.99em;
+  }
+  .port-menu .row small {
+    font-size: 0.75em;
+  }
+  #dialog[data-view='atlas'] {
+    width: calc(100vw - 26px);
+  }
+  #dialog[data-view='atlas'] .pane {
+    padding: 0 7px 9px;
+  }
+  .atlas-top {
+    font-size: 0.83em;
+    gap: 0.25em;
+  }
+  .map-layers {
+    gap: 0.2em;
+  }
+  .map-layers button {
+    padding: 0.4em 0.55em;
+  }
+  .map-count {
+    gap: 0.2em;
+  }
+  .map-count .art {
+    width: 1.6em;
+  }
+  .sky-tools {
+    gap: 5px;
+  }
+  .sky-tools button {
+    width: 37px;
+    height: 37px;
+  }
+  .sky-tools .art {
+    width: 33px;
+  }
+  .sky-title {
+    font-size: 20px;
+    padding-inline: 0.4em;
+    max-width: 141px;
+  }
+  .sky-state {
+    font-size: 16px;
+  }
+  .sky-pin .art {
+    width: 103px;
+  }
+  .sky-home .art {
+    width: 126px;
+  }
+  .map-foot {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding-inline: 0.35em;
+  }
+  .map-choices {
+    grid-column: 1/-1;
+  }
+  .map-info strong {
+    font-size: 1.18em;
+  }
+  .map-info small {
+    line-height: 1.4;
+  }
+  .map-choices button {
+    flex: 1;
+    min-width: 0;
+  }
+  .sea-scale {
+    font-size: 11px;
+    padding: 3px 7px;
+  }
+  .sea-scale {
+    right: 7px;
+  }
+}
+@media (max-width: 365px) {
+  .port-menu {
+    grid-template-columns: 1fr;
+  }
+  .port-menu .row:nth-last-child(2) {
+    border-color: var(--line);
+  }
+  .map-count .art {
+    display: none;
+  }
+  .map-layers button {
+    padding: 0.22em 0.39em;
+  }
+  .map-count {
+    font-size: 0.85em;
+  }
+  .moorings i {
+    width: 22px;
+  }
+  .port-door small {
+    font-size: 0.72em;
+  }
+}
+@media (max-width: 885px) {
+  .sea-key {
+    display: none;
+  }
+  .map-foot {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .map-choices {
+    grid-column: 1/-1;
+    justify-content: stretch;
+  }
+  .map-choices button {
+    flex: 1;
+  }
+}
+@media (max-height: 620px) {
+  #dialog[data-view='atlas'] .pane {
+    height: calc(100dvh - 103px);
+  }
+  .windrose,
+  .sea-scale {
+    display: none;
+  }
+  .map-choices button {
+    min-width: 6.9em;
+  }
+  .map-foot {
+    padding-top: 0.45em;
+    gap: 0.28em;
+  }
+}
+@media (max-height: 515px) and (min-width: 480px) {
+  #dialog[data-view='atlas'] .pane {
+    height: calc(100dvh - 92px);
+    padding: 3px 8px 9px;
+    grid-template-columns: minmax(0, 1fr) clamp(128px, 25vw, 178px);
+    grid-template-rows: auto minmax(min-content, 1fr);
+    grid-template-areas: 'map layers' 'map actions';
+    column-gap: 10px;
+  }
+  .sea-frame {
+    grid-area: map;
+  }
+  .atlas-top {
+    grid-area: layers;
+    flex-direction: column;
+    font-size: 13px;
+    margin: 0;
+    gap: 0;
+  }
+  .map-layers {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    width: 100%;
+  }
+  .map-layers button {
+    min-height: 31px;
+    font-size: 13px;
+    padding: 0 0.4em;
+  }
+  .map-count {
+    min-height: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+  .map-count .art {
+    width: 20px;
+  }
+  .map-foot {
+    display: flex;
+    gap: 2px;
+    grid-area: actions;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: space-evenly;
+    padding: 0;
+  }
+  .map-choices {
+    flex-direction: column;
+    gap: 3px;
+  }
+  .map-choices button {
+    width: 100%;
+    min-height: 39px;
+    font-size: 16px;
+  }
+  .map-info {
+    font-size: 13px;
+    line-height: 1.35;
+    text-align: center;
+  }
+  .map-info small {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sky-tools {
+    gap: 6px;
+  }
+  .sky-tools button {
+    width: 35px;
+    height: 35px;
+  }
+  .sky-tools .art {
+    width: 30px;
+  }
+  .sea-key {
+    display: none;
+  }
+}
+@media (max-height: 350px) and (min-width: 480px) {
+  .map-info small {
+    display: none;
+  }
+  .map-layers button {
+    min-height: 28px;
+  }
+  .map-count {
+    min-height: 23px;
+  }
+  .map-choices button {
+    min-height: 36px;
+  }
+  .sky-tools button {
+    width: 32px;
+    height: 32px;
+  }
+}

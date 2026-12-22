@@ -1,3 +1,4 @@
+import ferryURL from './assets/cloud-ferry.svg'
 import islandURL from './assets/qiyun-summer.png'
 import skyURL from './assets/sky-summer.png'
 import { drawResident } from './residents'
@@ -167,6 +168,7 @@ export class Scene {
   canvas: HTMLCanvasElement
   c: C
   s: Island
+  ferry!: HTMLImageElement
   sky!: HTMLImageElement
   land!: HTMLCanvasElement
   w = 0
@@ -195,7 +197,8 @@ export class Scene {
     this.s = s
   }
   async load() {
-    const [sky, land] = await Promise.all([source(skyURL), source(islandURL)])
+    const [sky, land, ferry] = await Promise.all([source(skyURL), source(islandURL), source(ferryURL)])
+    this.ferry = ferry
     this.sky = sky
     this.land = backdrop(land)
     this.resize()
@@ -304,6 +307,30 @@ export class Scene {
     this.water(c, t)
     this.field(c, t)
     this.hits = []
+    if (this.ferry) {
+      const level = this.s.freight?.level ?? 0
+      const width = 123 + level * 17
+      const y = 660 + Math.sin(t * 0.9) * 4
+      c.save()
+      c.translate(146, y)
+      c.rotate(0.035 * Math.sin(t * 0.76))
+      c.drawImage(this.ferry, -width * 0.64, -width * 0.45, width, width * 0.66)
+      c.restore()
+      if (level) {
+        for (let j = 0; j < level; j++) {
+          const x = 236 + j * 29
+          c.fillStyle = '#8b421f'
+          c.strokeStyle = '#63331e'
+          c.lineWidth = 2
+          c.fillRect(x, 742 - j * 12, 26, 24)
+          c.strokeRect(x, 742 - j * 12, 26, 24)
+          c.fillStyle = '#e6a455'
+          c.fillRect(x, 742 - j * 12, 26, 6)
+          c.fillRect(x + 10, 742 - j * 12, 5, 24)
+        }
+      }
+      this.hits.push({ x: 134, y: y - 14, id: 'dock', r: width * 0.47 })
+    }
     const objects: { y: number; paint: () => void }[] = []
     for (const [i, d] of Object.entries(this.s.decor)) {
       if (!d) continue

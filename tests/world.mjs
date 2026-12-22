@@ -63,7 +63,7 @@ try {
     await a.$('#jadeText').fill('练习岛私下的约定')
     await a.click('jade:send:' + b.id)
     await a.page.waitForFunction(() =>
-      Object.values(JSON.parse(localStorage.getItem('skyorigin.home.v1')).wallet ?? {}).some(
+      Object.values(JSON.parse(localStorage.getItem('skyorigin.home.pq1')).wallet ?? {}).some(
         (r) => r.chain.steps.at(-1).op === 'accept',
       ),
     )
@@ -97,7 +97,24 @@ try {
   await stockShop(a)
   await a.close()
   await shift(a)
+  await a.click('journal')
+  await a.click('dock')
+  await a.click('port:book')
+  await a.click('port:card:' + creds[0].key)
+  await a.click('port:favorite:' + creds[0].key)
+  await a.click('port:write:' + creds[0].key)
+  await a.$('#post-note').fill('留在练习岛的信')
+  await a.click('port:send:' + creds[0].key)
+  await a.close()
+  await a.click('journal')
+  await a.click('dock')
+  await a.click('trade:home')
+  await a.click('trade:new')
+  await a.$('#buyer').selectOption(b.id)
+  await a.click('trade:add')
+  await a.close()
   const practice = await a.saved()
+  assert.equal(practice.freight.lines.length, 1)
   await desk(a)
   await a.click('world:new')
   await a.click('world:create')
@@ -143,6 +160,17 @@ try {
     'Five identities. Genesis, independent signatures, one claim, two votes waiting and quorum admission passed.',
   )
   const member = JSON.parse(granted).genesis
+  await a.close()
+  await a.click('journal')
+  await a.click('dock')
+  await a.click('port:book')
+  await a.click('port:card:' + creds[1].key)
+  await a.click('port:block:' + creds[1].key)
+  await a.click('port:stop:' + creds[1].key)
+  await a.wait('port:unblock:' + creds[1].key)
+  await a.close()
+  await desk(a)
+  await a.click('world:choose:' + member.world)
   await change(a)
   assert.equal(await a.$('#name').textContent(), '栖云岛')
   await a.click('library')
@@ -158,13 +186,27 @@ try {
   a.id = 'i-' + member.world + '-' + member.founders[0]
   e.id = 'i-' + member.world + '-' + creds[3].key
   const newHome = await a.page.evaluate(
-    (id) => JSON.parse(localStorage.getItem('skyorigin.home.v1.' + id)),
+    (id) => JSON.parse(localStorage.getItem('skyorigin.home.pq1.' + id)),
     a.id,
   )
   assert.equal(newHome.id, a.id)
   assert.equal(Object.keys(newHome.wallet ?? {}).length, 0)
   assert.equal(newHome.duty, undefined)
   assert.equal(newHome.stall, undefined)
+  assert.equal(newHome.freight, undefined)
+  await a.click('dock')
+  assert.equal(await a.$('.moorings i').count(), 6)
+  assert.equal(await a.$('.moorings i.busy').count(), 4)
+  await a.click('port:mail')
+  assert.equal(await a.$('[data-do^="port:letter:"]').count(), 0)
+  await a.click('port:safety')
+  assert.equal(await a.$('[data-do^="port:unblock:"]').count(), 0)
+  await a.click('dock')
+  await a.click('atlas:home')
+  await a.click('atlas:layer:favorite')
+  assert.equal(await a.$('.sky-pin').count(), 1)
+  await a.click('dock')
+  await a.click('net:chart')
   assert.equal(newHome.stock.bread, 3)
   await a.click('relay:home')
   await a.wait('relay:add')
@@ -183,7 +225,7 @@ try {
   await a.close()
   await shift(a)
   const invited = await a.page.evaluate(
-    (id) => JSON.parse(localStorage.getItem('skyorigin.home.v1.' + id)),
+    (id) => JSON.parse(localStorage.getItem('skyorigin.home.pq1.' + id)),
     a.id,
   )
   assert.equal(invited.duty.seq, 1)
@@ -197,6 +239,25 @@ try {
   assert.equal(await a.$('#name').textContent(), '开山岛')
   assert.deepEqual((await a.saved()).duty, practice.duty)
   assert.deepEqual((await a.saved()).stall, practice.stall)
+  assert.deepEqual((await a.saved()).freight, practice.freight)
+  await a.click('journal')
+  await a.click('dock')
+  await a.click('port:safety')
+  await a.wait('port:unblock:' + creds[1].key)
+  await a.click('dock')
+  await a.click('port:mail')
+  await a.$('[data-do^="port:letter:"]').click()
+  assert.match(await a.text(), /留在练习岛的信/)
+  await a.close()
+  await a.click('journal')
+  await a.click('dock')
+  await a.click('atlas:home')
+  await a.click('atlas:layer:favorite')
+  assert.equal(await a.$('.sky-pin').count(), 2)
+  await a.close()
+  console.log(
+    'Map stars, mail outbox, public-key blocks and shipping lines remain scoped to one world. Four of six invitation berths occupied.',
+  )
   await a.net()
   await a.click('relay:home')
   await a.wait('relay:node:' + creds[0].key)

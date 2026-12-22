@@ -3,7 +3,7 @@ import type { TurnLimit, TurnMode } from './turn.ts'
 // Deliberately excludes account data, peer addresses, raw errors, content and SDP.
 export type Route = 'file' | 'signal'
 export type Stage = 'gathering' | 'exchanging' | 'checking' | 'connected' | 'ended' | 'failed' | 'cancelled'
-export type Method = 'file' | 'community' | 'local' | 'public'
+export type Method = 'file' | 'community' | 'local' | 'public' | 'passage'
 export type CandidateKind = 'unknown' | 'host' | 'srflx' | 'prflx' | 'relay'
 export function candidateKind(value: unknown): CandidateKind {
   return value === 'host' || value === 'srflx' || value === 'prflx' || value === 'relay' ? value : 'unknown'
@@ -57,7 +57,7 @@ export class Metrics {
   rejectedFiles = 0
   attempts: Attempt[] = []
   begin(via: Route, method: Method = via === 'file' ? 'file' : 'community', probe = false) {
-    const a = trace(via, method, method === 'public' && probe)
+    const a = trace(via, method, (method === 'public' || method === 'passage') && probe)
     this.attempts.unshift(a)
     this.attempts.length = Math.min(16, this.attempts.length)
     return a
